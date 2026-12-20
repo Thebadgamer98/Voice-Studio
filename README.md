@@ -14,6 +14,8 @@ An Android app that turns a script into a two-host podcast using Google Cloud **
 - All 30 en-GB Chirp 3 HD voice samples are bundled, so auditioning is free and works offline.
 - Builds MP3 (96 kbps mono, default) or WAV on-device; the other format can be saved on demand.
 - Voices card folds away once you've picked; the green **Build** button stays pinned above the tabs.
+- Hamburger menu: Settings, AI script-prompt exporter, update check, reload.
+- Library can save to, and play from, folders you choose (phone, SD card, synced cloud folder).
 - Checks GitHub Releases for updates and installs them from inside the app (see [RELEASING.md](RELEASING.md)).
 - Long lines are split automatically to stay under Google's 5,000-byte request limit; failed builds keep the lines already rendered, so you can resume.
 
@@ -67,4 +69,4 @@ ROADMAP.md planned work, tracked here
 
 ## Status
 
-Version 1.1. The web layer is tested in a headless browser; the Android shell has been built and signature-verified but is still being proven on real devices. See [ROADMAP.md](ROADMAP.md).
+Version 1.2. The web layer is tested in a headless browser; the Android shell has been built and signature-verified but is still being proven on real devices. See [ROADMAP.md](ROADMAP.md).

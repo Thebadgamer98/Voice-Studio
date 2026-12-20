@@ -2,7 +2,12 @@ package com.thebadgamer.voicestudio;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentValues;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.provider.DocumentsContract;
 import android.content.Intent;
 import android.app.PendingIntent;
 import android.content.pm.PackageInstaller;
@@ -41,6 +46,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -52,7 +58,7 @@ import java.util.regex.Pattern;
  */
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
-    private static final int REQ_FILE = 41, REQ_STORAGE = 42;
+    private static final int REQ_FILE = 41, REQ_STORAGE = 42, REQ_TREE = 43;
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
 
     private WebView web;
@@ -61,12 +67,21 @@ public class MainActivity extends Activity {
     private final Map<String, OutputStream> open = new HashMap<String, OutputStream>();
     private final Map<String, File> openFiles = new HashMap<String, File>();
     private final Map<String, String[]> exportInfo = new HashMap<String, String[]>();
+    private SharedPreferences prefs;
+    private String pendingKind = "save";
+    static volatile String pickState = "idle";
+    static volatile String opState = "idle", opMsg = "", scanState = "idle", scanMsg = "";
+    static volatile long opDone = 0, opTotal = 0;
+    static volatile String scanJson = "[]";
+    private static class Ref { Uri tree; String audioDoc, metaDoc, ext; long size; }
+    private final Map<String, Ref> refs = new ConcurrentHashMap<String, Ref>();
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         podcasts = new File(getFilesDir(), "podcasts");
         podcasts.mkdirs();
+        prefs = getSharedPreferences("vs", 0);
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor("#0e1014"));
         web = new WebView(this);
@@ -132,6 +147,15 @@ public class MainActivity extends Activity {
             Uri[] r = WebChromeClient.FileChooserParams.parseResult(res, data);
             chooser.onReceiveValue(r);
             chooser = null;
+        } else if (req == REQ_TREE) {
+            if (res == RESULT_OK && data != null && data.getData() != null) {
+                Uri u = data.getData();
+                try {
+                    getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                } catch (Exception e) { }
+                prefs.edit().putString("tree_" + pendingKind, u.toString()).commit();
+                pickState = "ok";
+            } else pickState = "cancelled";
         } else super.onActivityResult(req, res, data);
     }
 
@@ -175,6 +199,7 @@ public class MainActivity extends Activity {
             String id = path.substring(5, path.length() - 4);
             if (!ID.matcher(id).matches()) return plain(400, "Bad Request", "text/plain", "bad id");
             File f = new File(podcasts, id + "." + ext);
+            if (!f.isFile()) f = new File(new File(getCacheDir(), "play"), id + "." + ext);
             if (!f.isFile()) return plain(404, "Not Found", "text/plain", "not found");
             return serveFile(f, reqHeaders, ext.equals("wav") ? "audio/wav" : "audio/mpeg");
         }
@@ -292,7 +317,95 @@ public class MainActivity extends Activity {
         File f = new File(podcasts, id + ".mp3");
         if (f.isFile()) return f;
         f = new File(podcasts, id + ".wav");
+        if (f.isFile()) return f;
+        File pd = new File(getCacheDir(), "play");
+        f = new File(pd, id + ".mp3");
+        if (f.isFile()) return f;
+        f = new File(pd, id + ".wav");
         return f.isFile() ? f : null;
+    }
+
+    private Uri treeOf(String kind) {
+        String s = prefs.getString("tree_" + kind, null);
+        return s == null ? null : Uri.parse(s);
+    }
+
+    private static String labelOf(Uri tree) {
+        try {
+            String id = Uri.decode(DocumentsContract.getTreeDocumentId(tree));
+            if (id.startsWith("primary:")) id = "Phone/" + id.substring(8);
+            return id.replace(":", " / ");
+        } catch (Exception e) { return tree.toString(); }
+    }
+
+    private Uri docUri(Uri tree, String docId) { return DocumentsContract.buildDocumentUriUsingTree(tree, docId); }
+
+    private String readAll(InputStream in) throws IOException {
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        pipe(in, bo);
+        return bo.toString("UTF-8");
+    }
+
+    private void scanTree(Uri tree, JSONArray out) throws Exception {
+        String parent = DocumentsContract.getTreeDocumentId(tree);
+        Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent);
+        Cursor c = getContentResolver().query(kids, new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_SIZE}, null, null, null);
+        Map<String, String[]> byName = new HashMap<String, String[]>();
+        if (c != null) {
+            try {
+                while (c.moveToNext()) byName.put(c.getString(1), new String[]{c.getString(0), String.valueOf(c.getLong(2))});
+            } finally { c.close(); }
+        }
+        for (Map.Entry<String, String[]> e : byName.entrySet()) {
+            String n = e.getKey();
+            if (n == null || !n.endsWith(".json")) continue;
+            String id = n.substring(0, n.length() - 5);
+            if (!ID.matcher(id).matches()) continue;
+            String ext = byName.containsKey(id + ".mp3") ? "mp3" : (byName.containsKey(id + ".wav") ? "wav" : null);
+            if (ext == null) continue;
+            try {
+                JSONObject o = new JSONObject(readAll(getContentResolver().openInputStream(docUri(tree, e.getValue()[0]))));
+                String[] a = byName.get(id + "." + ext);
+                o.put("id", id);
+                o.put("where", "folder");
+                o.put("fmt", ext);
+                o.put("size", Long.parseLong(a[1]));
+                out.put(o);
+                Ref r = new Ref();
+                r.tree = tree; r.audioDoc = a[0]; r.metaDoc = e.getValue()[0]; r.ext = ext; r.size = Long.parseLong(a[1]);
+                refs.put(id, r);
+            } catch (Exception ex) { }
+        }
+    }
+
+    private void copyToFolder(final String id, final String fmt, final String metaJson, final Uri tree) {
+        opState = "working"; opMsg = ""; opDone = 0;
+        final File audio = new File(podcasts, id + "." + fmt);
+        opTotal = audio.length();
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    Uri parent = docUri(tree, DocumentsContract.getTreeDocumentId(tree));
+                    Uri au = DocumentsContract.createDocument(getContentResolver(), parent, fmt.equals("wav") ? "audio/wav" : "audio/mpeg", id + "." + fmt);
+                    if (au == null) throw new IOException("the folder would not let me create a file");
+                    OutputStream o = getContentResolver().openOutputStream(au, "w");
+                    InputStream in = new FileInputStream(audio);
+                    try {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) { o.write(buf, 0, n); opDone += n; }
+                    } finally { in.close(); o.close(); }
+                    Uri mu = DocumentsContract.createDocument(getContentResolver(), parent, "application/json", id + ".json");
+                    if (mu == null) throw new IOException("could not write the episode info file");
+                    OutputStream mo = getContentResolver().openOutputStream(mu, "w");
+                    try { mo.write(metaJson.getBytes("UTF-8")); } finally { mo.close(); }
+                    audio.delete();
+                    new File(podcasts, id + ".json").delete();
+                    opState = "done";
+                } catch (Exception e) { opMsg = String.valueOf(e.getMessage()); opState = "failed"; }
+            }
+        }).start();
     }
 
     static volatile String upState = "idle", upMsg = "";
@@ -366,6 +479,9 @@ public class MainActivity extends Activity {
                 if (!part.renameTo(mp3)) throw new IOException("could not finish file");
                 FileOutputStream m = new FileOutputStream(new File(podcasts, id + ".json"));
                 try { m.write(metaJson.getBytes("UTF-8")); } finally { m.close(); }
+                opState = "idle";
+                Uri tree = treeOf("save");
+                if (tree != null) copyToFolder(id, fmt, metaJson, tree);
                 return "OK";
             } catch (Exception e) { return err(e); }
         }
@@ -376,6 +492,16 @@ public class MainActivity extends Activity {
             new File(podcasts, id + ".mp3").delete();
             new File(podcasts, id + ".wav").delete();
             new File(podcasts, id + ".json").delete();
+            File pd = new File(getCacheDir(), "play");
+            new File(pd, id + ".mp3").delete();
+            new File(pd, id + ".wav").delete();
+            Ref r = refs.remove(id);
+            if (r != null) {
+                try {
+                    DocumentsContract.deleteDocument(getContentResolver(), docUri(r.tree, r.audioDoc));
+                    DocumentsContract.deleteDocument(getContentResolver(), docUri(r.tree, r.metaDoc));
+                } catch (Exception e) { return err(e); }
+            }
             return "OK";
         }
 
@@ -415,6 +541,137 @@ public class MainActivity extends Activity {
                 return "OK:" + copyToDownloads(f, info[0], info[1]);
             } catch (Exception e) { return err(e); }
             finally { if (f != null) f.delete(); }
+        }
+
+        @JavascriptInterface
+        public String locations() {
+            try {
+                JSONObject o = new JSONObject();
+                String[] ks = {"save", "play"};
+                for (String k : ks) {
+                    Uri u = treeOf(k);
+                    if (u != null) { JSONObject x = new JSONObject(); x.put("label", labelOf(u)); o.put(k, x); } else o.put(k, JSONObject.NULL);
+                }
+                return o.toString();
+            } catch (Exception e) { return "{\"save\":null,\"play\":null}"; }
+        }
+
+        @JavascriptInterface
+        public void pickFolder(final String kind) {
+            pendingKind = "play".equals(kind) ? "play" : "save";
+            pickState = "waiting";
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                    try { startActivityForResult(i, REQ_TREE); } catch (Exception e) { pickState = "cancelled"; }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String pickResult() {
+            String s = pickState;
+            if (!"waiting".equals(s)) pickState = "idle";
+            return s;
+        }
+
+        @JavascriptInterface
+        public String clearFolder(String kind) {
+            String k = "play".equals(kind) ? "play" : "save", other = k.equals("save") ? "play" : "save";
+            Uri u = treeOf(k);
+            prefs.edit().remove("tree_" + k).commit();
+            Uri o = treeOf(other);
+            if (u != null && (o == null || !o.equals(u))) {
+                try { getContentResolver().releasePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); } catch (Exception e) { }
+            }
+            refs.clear();
+            return "OK";
+        }
+
+        @JavascriptInterface
+        public String scanStart() {
+            if ("working".equals(scanState)) return "OK";
+            scanState = "working"; scanMsg = "";
+            new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        JSONArray out = new JSONArray();
+                        refs.clear();
+                        Uri a = treeOf("save"), b = treeOf("play");
+                        if (a != null) scanTree(a, out);
+                        if (b != null && !b.equals(a)) scanTree(b, out);
+                        scanJson = out.toString();
+                        scanState = "done";
+                    } catch (Exception e) { scanMsg = String.valueOf(e.getMessage()); scanJson = "[]"; scanState = "failed"; }
+                }
+            }).start();
+            return "OK";
+        }
+
+        @JavascriptInterface
+        public String scanResult() {
+            return "{\"state\":\"" + scanState + "\",\"msg\":" + JSONObject.quote(scanMsg) + ",\"eps\":" + scanJson + "}";
+        }
+
+        @JavascriptInterface
+        public String libPrepare(final String id) {
+            if (!ID.matcher(id).matches()) return "ERR:bad id";
+            if (audioOf(id) != null) { opState = "done"; return "OK"; }
+            final Ref r = refs.get(id);
+            if (r == null) return "ERR:That episode is no longer in the folder list. Reopen the Library.";
+            opState = "working"; opMsg = ""; opDone = 0; opTotal = r.size;
+            new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        File pd = new File(getCacheDir(), "play");
+                        pd.mkdirs();
+                        File[] old = pd.listFiles();
+                        if (old != null) for (File f : old) f.delete();
+                        File part = new File(pd, id + ".part");
+                        InputStream in = getContentResolver().openInputStream(docUri(r.tree, r.audioDoc));
+                        OutputStream o = new FileOutputStream(part);
+                        try {
+                            byte[] buf = new byte[65536];
+                            int n;
+                            while ((n = in.read(buf)) > 0) { o.write(buf, 0, n); opDone += n; }
+                        } finally { in.close(); o.close(); }
+                        if (!part.renameTo(new File(pd, id + "." + r.ext))) throw new IOException("could not finish file");
+                        opState = "done";
+                    } catch (Exception e) { opMsg = String.valueOf(e.getMessage()); opState = "failed"; }
+                }
+            }).start();
+            return "OK";
+        }
+
+        @JavascriptInterface
+        public String opStatus() {
+            return "{\"state\":\"" + opState + "\",\"done\":" + opDone + ",\"total\":" + opTotal + ",\"msg\":" + JSONObject.quote(opMsg) + "}";
+        }
+
+        @JavascriptInterface
+        public String copyText(final String text) {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(ClipData.newPlainText("Voice Studio", text));
+                }
+            });
+            return "OK";
+        }
+
+        @JavascriptInterface
+        public void shareText(final String title, final String text) {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    Intent i = new Intent(Intent.ACTION_SEND);
+                    i.setType("text/plain");
+                    i.putExtra(Intent.EXTRA_SUBJECT, title);
+                    i.putExtra(Intent.EXTRA_TEXT, text);
+                    try { startActivity(Intent.createChooser(i, title)); } catch (Exception e) { }
+                }
+            });
         }
 
         @JavascriptInterface

@@ -1,7 +1,7 @@
 :root{--bg:#0e1014;--panel:#171a21;--panel2:#1e222b;--ink:#e9ecf2;--muted:#98a1b1;--line:#2b303c;--accent:#6ea8ff;--accent2:#a78bfa;--good:#5ad19a;--warn:#ffb454;--bad:#ff6b6b}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,Roboto,sans-serif}
-body{padding-top:env(safe-area-inset-top)}
+body{padding-top:calc(48px + env(safe-area-inset-top))}
 .wrap{max-width:900px;margin:0 auto;padding:14px 14px 150px}
 h1{font-size:22px;margin:0 0 2px}.sub{color:var(--muted);margin:0 0 14px;font-size:14px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 14px}
@@ -62,3 +62,16 @@ details{margin-top:10px}summary{color:var(--accent);cursor:pointer}
 #vbody{margin-top:12px}
 .updbanner{border-color:var(--good)}
 .updbanner b{color:var(--good)}
+
+#top{position:fixed;top:0;left:0;right:0;z-index:6;display:flex;align-items:center;gap:6px;height:calc(48px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 6px 0;background:#12151b;border-bottom:1px solid var(--line)}
+#top button{border:0;background:transparent;font-size:24px;padding:6px 12px;line-height:1}
+#ttl{font-weight:700;font-size:17px}
+#menu{position:fixed;top:calc(46px + env(safe-area-inset-top));left:8px;z-index:7;background:var(--panel);border:1px solid var(--line);border-radius:10px;min-width:230px;box-shadow:0 8px 30px #000a;overflow:hidden}
+#menu button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:14px 16px;background:transparent;font-size:15px}
+#menu button:last-child{border-bottom:0}
+.locrow{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
+.locrow:last-of-type{border-bottom:0}
+.locrow b{word-break:break-all}
+.locrow .b{display:flex;gap:6px}
+.ep .tagw{display:inline-block;font-size:11px;padding:0 7px;border:1px solid var(--line);border-radius:99px;margin-left:6px;color:var(--muted)}
+input[type=checkbox]{width:auto}

@@ -6,8 +6,15 @@
 <link rel="stylesheet" href="style.css">
 </head><body>
 
+<header id="top"><button id="menubtn" aria-label="Menu">&#9776;</button><div id="ttl">Voice Studio</div></header>
+<div id="menu" hidden>
+  <button data-m="settings">Settings</button>
+  <button data-m="prompt">Export AI script prompt</button>
+  <button data-m="update">Check for updates</button>
+  <button data-m="reload">Reload app</button>
+</div>
+
 <div class="wrap" id="pg-studio">
-  <h1>Voice Studio</h1>
   <p class="sub">Upload a script, pick two British Chirp 3 HD hosts, build the podcast, listen in the Library.</p>
   <div class="card updbanner" id="updbanner" hidden></div>
 
@@ -70,17 +77,19 @@
     <div id="out"></div>
   </div>
 
-  <div class="card">
-    <h2>App</h2>
-    <div class="sum" id="verline">Voice Studio</div>
-    <div class="row" style="margin-top:10px"><div class="fit"><button id="chkupd">Check for updates</button></div></div>
-    <div class="msg" id="updmsg"></div>
-  </div>
 </div>
 
 <div class="wrap" id="pg-lib" hidden>
   <h1>Library</h1>
   <p class="sub">Episodes you have built. They stay on this phone.</p>
+  <div class="card">
+    <h2>Locations</h2>
+    <div class="locrow"><div><label>Save new episodes to</label><b id="locSave">Phone storage</b></div>
+      <div class="b"><button id="pickSave">Choose folder&hellip;</button><button id="clearSave">Phone</button></div></div>
+    <div class="locrow"><div><label>Also play episodes from</label><b id="locPlay">Not set</b></div>
+      <div class="b"><button id="pickPlay">Choose folder&hellip;</button><button id="clearPlay">Clear</button></div></div>
+    <div class="msg" id="locmsg">Pick any folder Android can reach (phone storage, SD card, or a cloud app that appears in the folder picker). Episodes in those folders show up below.</div>
+  </div>
   <div class="card" id="player" hidden>
     <h2>Now playing</h2>
     <div id="nowtitle" style="font-weight:600"></div>
@@ -93,6 +102,50 @@
   </div>
   <div id="eps"></div>
   <div class="msg" id="libmsg"></div>
+</div>
+
+<div class="wrap" id="pg-settings" hidden>
+  <h1>Settings</h1>
+  <div class="card"><h2>Output format</h2>
+    <div class="seg fmtseg"><button data-fmt="mp3">MP3 (small)</button><button data-fmt="wav">WAV (large)</button></div>
+    <p class="sub" style="margin:8px 0 0">Used for new builds. The Studio tab has the same switch.</p></div>
+  <div class="card"><h2>Defaults</h2>
+    <div class="row"><div class="fit"><button id="set_defaults">Reset voices &amp; speed (Leda, Enceladus, 1.00)</button></div></div>
+    <div class="row" style="margin-top:10px"><div class="fit"><button id="set_clearkey" class="danger">Remove saved API key</button></div></div>
+    <div class="msg" id="setmsg"></div></div>
+  <div class="card">
+    <h2>App</h2>
+    <div class="sum" id="verline">Voice Studio</div>
+    <div class="row" style="margin-top:10px"><div class="fit"><button id="chkupd">Check for updates</button></div></div>
+    <div class="msg" id="updmsg"></div>
+  </div>
+</div>
+
+<div class="wrap" id="pg-prompt" hidden>
+  <h1>AI script prompt</h1>
+  <p class="sub">Builds a prompt you hand to any AI (Claude, Gemini, ChatGPT). It writes a script in this app's format; you just name the subject. Then upload or paste the result in Studio.</p>
+  <div class="card">
+    <label>Subject (optional, you can also tell the AI afterwards)</label>
+    <textarea id="p_subject" style="min-height:60px" placeholder="e.g. The Settle-Carlisle line, its building costs and the fight to keep it open"></textarea>
+    <div class="row" style="margin-top:12px">
+      <div><label>Style</label><select id="p_style">
+        <option value="informative">Informative briefing (two hosts)</option>
+        <option value="deepdive">Conversational deep dive</option>
+        <option value="brief">Brief explainer</option>
+        <option value="audiobook">Audiobook narration (one narrator)</option></select></div>
+      <div><label>Presenters</label><select id="p_pres"><option value="2">2 (Emma and George)</option><option value="1">1 (Emma)</option></select></div>
+      <div><label>Length</label><select id="p_len"><option value="3">About 3 min</option><option value="5">About 5 min</option><option value="10">About 10 min</option><option value="20">About 20 min</option><option value="30">About 30 min</option><option value="45">About 45 min</option></select></div>
+      <div><label>Tone</label><select id="p_tone"><option value="neutral and clear">Neutral and clear</option><option value="warm and friendly">Warm and friendly</option><option value="lightly witty">Lightly witty</option><option value="formal and measured">Formal and measured</option></select></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <div style="flex:2 1 260px"><label>Audience and focus (optional)</label><input id="p_aud" type="text" placeholder="e.g. rail enthusiasts; focus on costs, ridership, local impact"></div>
+    </div>
+    <label style="margin-top:12px;display:flex;gap:8px;align-items:center"><input type="checkbox" id="p_verify" checked style="width:auto"> Ask the AI to research and flag anything unverified</label>
+  </div>
+  <div class="card"><h2>Prompt</h2>
+    <textarea id="p_out" style="min-height:260px" readonly></textarea>
+    <div class="row" style="margin-top:8px"><div class="fit"><button class="primary" id="p_copy">Copy</button></div><div class="fit"><button id="p_share">Share&hellip;</button></div><div class="fit"><button id="p_save">Save .txt</button></div></div>
+    <div class="msg" id="p_msg"></div></div>
 </div>
 
 <div id="dock">

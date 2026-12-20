@@ -10,12 +10,13 @@ class H(http.server.SimpleHTTPRequestHandler):
 srv=http.server.ThreadingHTTPServer(("127.0.0.1",8765),H); threading.Thread(target=srv.serve_forever,daemon=True).start()
 MOCK="""
 (function(){
+ window.__loc={save:null,play:null};
  const files={}, lib={}; window.__files=files; window.__lib=lib;
  window.Android={
   libList(){return JSON.stringify(Object.values(lib).map(x=>x.meta).sort((a,b)=>b.created.localeCompare(a.created)))},
   libBegin(id){lib[id]={chunks:[],meta:null};return 'OK'},
   libAppend(id,c){lib[id].chunks.push(c);return 'OK'},
-  libEnd(id,m){const mm=JSON.parse(m);let n=0;lib[id].chunks.forEach(c=>n+=atob(c).length);mm.size=n;lib[id].meta=mm;return 'OK'},
+  libEnd(id,m){if(window.__loc.save){window.__op='working';this._p=0;}const mm=JSON.parse(m);let n=0;lib[id].chunks.forEach(c=>n+=atob(c).length);mm.size=n;lib[id].meta=mm;return 'OK'},
   libDelete(id){delete lib[id];return 'OK'},
   libExport(id,name){files[name]=lib[id].chunks.length;return 'OK:Download/Voice Studio/'+name},
   exportBegin(n,m){files['_t_'+n]=[];return n},
@@ -25,7 +26,15 @@ MOCK="""
   appVersion(){return JSON.stringify({name:'1.1',code:2})},
   updateDownload(u){window.__dl=u;this._n=0;return 'OK'},
   updateStatus(){this._n=(this._n||0)+1;return JSON.stringify(this._n<3?{state:'downloading',done:this._n*1000,total:3000,msg:''}:{state:'ready',done:3000,total:3000,msg:''})},
-  updateInstall(){window.__inst=1;return 'OK'}
+  updateInstall(){window.__inst=1;return 'OK'},
+  locations(){return JSON.stringify(window.__loc)},
+  pickFolder(k){window.__pk=k;window.__loc[k]={label:'Phone / Podcasts'};this._pick='ok'},
+  pickResult(){const r=this._pick||'waiting';this._pick=null;return r},
+  clearFolder(k){window.__loc[k]=null;return 'OK'},
+  scanStart(){return 'OK'}, scanResult(){return JSON.stringify({state:'done',eps:window.__feps||[],msg:''})},
+  libPrepare(id){window.__prep=id;this._p=0;window.__op='working';return 'OK'},
+  opStatus(){ if(window.__op==='working'){this._p=(this._p||0)+1; if(this._p>2)window.__op='done'} return JSON.stringify({state:window.__op||'idle',done:1,total:3,msg:''})},
+  copyText(x){window.__copied=x;return 'OK'}, shareText(){window.__shared=1}
  };
 })();
 """
@@ -50,9 +59,9 @@ def main():
     pg.goto("http://127.0.0.1:8765/index.html"); pg.wait_for_selector(".v")
     print("voices:",pg.locator(".v").count(),"| Emma slot:",pg.inner_text("#sE"),"| George slot:",pg.inner_text("#sG"),"| rate:",pg.inner_text("#rv"))
     print("script:",pg.inner_text("#scriptsum").replace("\n"," / "))
-    pg.wait_for_selector("#updbanner:not([hidden])",timeout=8000); print("update banner:",pg.inner_text("#updbanner").split("\n")[0], "| verline:",pg.inner_text("#verline"))
+    pg.wait_for_selector("#updbanner:not([hidden])",timeout=8000); print("update banner:",pg.inner_text("#updbanner").split("\n")[0], "| verline:",pg.text_content("#verline"))
     pg.click("#doupd"); pg.wait_for_function("window.__inst===1",timeout=10000); print("update flow: download url ok:",pg.evaluate("window.__dl").endswith("v1.2/Voice_Studio.apk"),"install called")
-    pg.click("#chkupd"); pg.wait_for_timeout(500); print("manual check:",pg.inner_text("#updmsg"))
+    pg.click("#menubtn"); pg.click("#menu button[data-m=update]"); pg.wait_for_timeout(600); print("menu->check:",pg.is_visible("#pg-settings"),pg.inner_text("#updmsg")); pg.evaluate("vsBack()")
     # sticky build button + fold
     box=pg.evaluate("(()=>{const r=document.getElementById('build').getBoundingClientRect(),t=document.querySelector('.tabs').getBoundingClientRect();return [Math.round(r.bottom),Math.round(t.top),innerHeight]})()")
     print("build btn bottom / tabs top / viewport:",box)
@@ -85,13 +94,32 @@ def main():
     pg.evaluate("setScript(parseScript('Emma: '+('A fairly long sentence goes here. '.repeat(250)),'long.txt'),'long.txt')")
     calls.clear(); pg.click("#build"); pg.wait_for_selector("#dlmain",timeout=60000); print("split calls bytes:",[c[1] for c in calls])
     # library tab
+    # menu / settings / prompt
+    pg.click("#menubtn"); print("menu items:",pg.locator("#menu button").all_inner_texts())
+    pg.click("#menu button[data-m=prompt]"); pg.wait_for_timeout(200)
+    po=pg.input_value("#p_out"); print("prompt 2-host: chars",len(po),"| has JSON spec:",'"sections"' in po,"| words target:", "4500 words" in po or "words in total" in po)
+    pg.select_option("#p_style","audiobook"); pg.select_option("#p_len","30"); pg.fill("#p_subject","The Settle-Carlisle line"); pg.wait_for_timeout(200)
+    po=pg.input_value("#p_out"); print("audiobook: pres disabled",pg.evaluate("document.getElementById('p_pres').disabled"),"| single speaker:",'Use exactly one speaker' in po,"| 4500 words:", "4500 words" in po,"| subject in:", "Settle-Carlisle" in po,"| no G example:",'["G"' not in po)
+    pg.click("#p_copy"); pg.wait_for_timeout(200); print("copied len:",pg.evaluate("(window.__copied||'').length"),"|",pg.inner_text("#p_msg")[:30])
+    pg.click("#p_save"); pg.wait_for_timeout(400); print("save txt:",pg.inner_text("#p_msg"))
+    pg.click("#menubtn"); pg.click("#menu button[data-m=settings]"); print("settings visible:",pg.is_visible("#pg-settings"),"| verline:",pg.text_content("#verline"))
+    pg.click("#set_defaults"); print("defaults msg:",pg.inner_text("#setmsg"))
+    pg.evaluate("window.vsBack()"); print("back -> studio:",pg.is_visible("#pg-studio"))
+    # folder locations
     pg.click(".tabs button[data-pg=lib]"); pg.wait_for_selector(".ep"); print("episodes:",pg.locator(".ep").count())
+    pg.click("#pickSave"); pg.wait_for_timeout(1500); print("save loc:",pg.inner_text("#locSave"),"|",pg.inner_text("#locmsg"))
+    pg.evaluate("window.__feps=[{id:'epfolder1',title:'Folder Ep',show:'S',secs:120,fmt:'mp3',size:2000000,created:'2030-01-01T00:00:00Z',where:'folder'}]")
+    pg.click(".tabs button[data-pg=studio]"); pg.click("#build"); pg.wait_for_selector("#dlmain",timeout=60000); print("folder build msg:",pg.inner_text("#bmsg"))
+    pg.click(".tabs button[data-pg=lib]"); pg.wait_for_timeout(1500); print("lib has folder tag:",pg.locator(".tagw").count(),"| titles:",pg.locator(".ep .t").all_inner_texts()[:3])
+    pg.locator(".ep").first.get_by_text("Play").click(); pg.wait_for_timeout(1800); print("prepare called for:",pg.evaluate("window.__prep"))
+    pg.click("#clearSave"); pg.wait_for_timeout(300); print("after clear:",pg.inner_text("#locSave"))
     # serve mp3 for playback test
     mp3=pg.evaluate("(async()=>{const r=await fetch(URL.createObjectURL(S.last.audio));return (await r.arrayBuffer()).byteLength})()")
     print("last mp3 bytes:",mp3)
     ctx.route("**/lib/*.mp3",lambda r:r.fulfill(status=200,content_type="audio/mpeg",body=open("/tmp/last.mp3","rb").read()) if os.path.exists("/tmp/last.mp3") else r.fulfill(status=404))
     b64=pg.evaluate("(async()=>{const u=new Uint8Array(await S.last.audio.arrayBuffer());return bytesToB64(u)})()"); open("/tmp/last.mp3","wb").write(base64.b64decode(b64))
     pg.locator(".ep").first.get_by_text("Play").click(); pg.wait_for_timeout(1200)
+    pg.evaluate("window.__feps=[]"); pg.click("#pickSave") if False else None
     print("player:",pg.evaluate("[lp.src.slice(-14),lp.readyState,lp.duration,!lp.paused]"))
     pg.screenshot(path="/tmp/lib.png")
     # delete

@@ -254,8 +254,8 @@ async function exportBlob(blob, name, mime, statusId) {
 
 /* ---------- output format ---------- */
 S.fmt = ls('vs_fmt') === 'wav' ? 'wav' : 'mp3';
-function setFmt(f) { S.fmt = f; ls('vs_fmt', f); document.querySelectorAll('#fmtseg button').forEach(b => b.classList.toggle('on', b.dataset.fmt === f)); }
-document.querySelectorAll('#fmtseg button').forEach(b => b.onclick = () => setFmt(b.dataset.fmt));
+function setFmt(f) { S.fmt = f; ls('vs_fmt', f); document.querySelectorAll('button[data-fmt]').forEach(b => b.classList.toggle('on', b.dataset.fmt === f)); }
+document.querySelectorAll('button[data-fmt]').forEach(b => b.onclick = () => setFmt(b.dataset.fmt));
 setFmt(S.fmt);
 
 /* ---------- build ---------- */
@@ -327,6 +327,7 @@ $('build').onclick = async () => {
       const r = await pushToNative(() => { const x = A.libBegin(id); return String(x).startsWith('ERR') ? x : id; }, (t, c) => A.libAppend(t, c), t => A.libEnd(t, JSON.stringify(meta)), audio);
       if (String(r).startsWith('ERR')) throw new Error(String(r).slice(4));
       S.last.id = id; saved = ' Saved to your Library.';
+      if (LOC.save) { msg('bmsg', 'Copying to your folder: ' + LOC.save.label + '...'); btn('Copying to folder...'); try { await opWait(s => msg('bmsg', 'Copying to your folder... ' + (s.total ? Math.round(s.done / s.total * 100) + '%' : ''))); saved = ' Saved to folder: ' + LOC.save.label + '.'; } catch (e) { saved = ' Folder copy failed (' + (e.message || e) + '); kept on the phone instead.'; } }
     }
     bar(1); showResult(mm, saved);
   } catch (e) { msg('bmsg', String(e.message || e) + '\nLines already rendered are kept, so tapping Build again carries on.', 'err'); }
@@ -367,29 +368,74 @@ lp.addEventListener('ended', () => { if (nowId) ls('vs_pos_' + nowId, null); });
 lp.addEventListener('pause', () => { if (nowId && lp.currentTime) ls('vs_pos_' + nowId, lp.currentTime); });
 
 function libList() { if (!A || !A.libList) return null; try { return JSON.parse(A.libList()); } catch (e) { return []; } }
+let LOC = { save: null, play: null }, FOLDER_EPS = [];
+function readLocs() { try { LOC = JSON.parse(A.locations()); } catch (e) { LOC = { save: null, play: null }; } $('locSave').textContent = LOC.save ? LOC.save.label : 'Phone storage'; $('locPlay').textContent = LOC.play ? LOC.play.label : 'Not set'; }
+async function opWait(onProg) {
+  for (;;) {
+    await sleep(400); let s; try { s = JSON.parse(A.opStatus()); } catch (e) { continue; }
+    if (s.state === 'working') { if (onProg) onProg(s); continue; }
+    if (s.state === 'failed') throw new Error(s.msg || 'failed');
+    return s;
+  }
+}
+async function scanFolders() {
+  if (!A || !A.scanStart || (!LOC.save && !LOC.play)) { FOLDER_EPS = []; return; }
+  A.scanStart();
+  for (let i = 0; i < 600; i++) {
+    await sleep(400); let s; try { s = JSON.parse(A.scanResult()); } catch (e) { continue; }
+    if (s.state === 'working') continue;
+    FOLDER_EPS = s.eps || []; if (s.state === 'failed') msg('locmsg', 'Folder scan problem: ' + s.msg, 'err'); return;
+  }
+}
+async function pickFolder(kind) {
+  msg('locmsg', 'Choose a folder in the Android picker...'); A.pickFolder(kind);
+  for (let i = 0; i < 300; i++) { await sleep(600); const r = String(A.pickResult()); if (r !== 'waiting') { readLocs(); msg('locmsg', r === 'cancelled' ? 'No folder chosen.' : 'Folder set. Scanning it for episodes...'); await scanFolders(); renderLib(); if (r !== 'cancelled') msg('locmsg', 'Folder set: ' + (kind === 'save' ? LOC.save : LOC.play).label, 'ok'); return; } }
+}
+$('pickSave').onclick = () => A ? pickFolder('save') : msg('locmsg', 'Only in the Android app.', 'err');
+$('pickPlay').onclick = () => A ? pickFolder('play') : msg('locmsg', 'Only in the Android app.', 'err');
+$('clearSave').onclick = async () => { if (!A) return; A.clearFolder('save'); readLocs(); msg('locmsg', 'New episodes now save to phone storage.', 'ok'); await scanFolders(); renderLib(); };
+$('clearPlay').onclick = async () => { if (!A) return; A.clearFolder('play'); readLocs(); await scanFolders(); renderLib(); };
+
+function allEps() {
+  const loc = (libList() || []).map(e => Object.assign({ where: 'phone' }, e)), seen = new Set(loc.map(e => e.id));
+  return loc.concat(FOLDER_EPS.filter(e => !seen.has(e.id))).sort((a, b) => String(b.created).localeCompare(String(a.created)));
+}
+async function ensureLocal(ep, label) {
+  if (ep.where === 'phone') return;
+  msg('libmsg', (label || 'Fetching') + ' from folder...');
+  const r = String(A.libPrepare(ep.id)); if (r.startsWith('ERR')) throw new Error(r.slice(4));
+  await opWait(s => msg('libmsg', (label || 'Fetching') + ' from folder... ' + (s.total ? Math.round(s.done / s.total * 100) + '%' : fmtMB(s.done))));
+  msg('libmsg', '');
+}
 function renderLib() {
   const box = $('eps'); box.innerHTML = '';
-  const eps = libList();
+  if (A && A.locations) readLocs();
+  const eps = A ? allEps() : null;
   if (eps === null) { box.innerHTML = '<div class="card">The Library is only available in the Android app. In a browser, use the download buttons after building.</div>'; return; }
   if (!eps.length) { box.innerHTML = '<div class="card">Nothing here yet. Build a podcast in the Studio tab and it appears here.</div>'; return; }
   eps.forEach(ep => {
     const d = document.createElement('div'); d.className = 'ep' + (ep.id === nowId ? ' now' : '');
     const when = ep.created ? new Date(ep.created).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
     const pos = +ls('vs_pos_' + ep.id) || 0;
-    d.innerHTML = '<div class="t">' + esc(ep.title) + '</div><div class="m">' + fmtDur(ep.secs || 0) + ' \u00B7 ' + fmtMB(ep.size || 0) + ' ' + (ep.fmt || 'mp3').toUpperCase() + ' \u00B7 ' + esc(when) + (ep.voices ? ' \u00B7 ' + esc(ep.voices) : '')
+    d.innerHTML = '<div class="t">' + esc(ep.title) + (ep.where !== 'phone' ? '<span class="tagw">folder</span>' : '') + '</div><div class="m">' + fmtDur(ep.secs || 0) + ' \u00B7 ' + fmtMB(ep.size || 0) + ' ' + (ep.fmt || 'mp3').toUpperCase() + ' \u00B7 ' + esc(when) + (ep.voices ? ' \u00B7 ' + esc(ep.voices) : '')
       + (pos > 5 ? ' \u00B7 resume at ' + fmtDur(pos) : '') + '</div><div class="b"></div>';
     const b = d.querySelector('.b');
-    const mk = (t, f, cls) => { const x = document.createElement('button'); x.textContent = t; if (cls) x.className = cls; x.onclick = f; b.appendChild(x); return x; };
-    mk('\u25B6 Play', () => playEp(ep), 'primary');
+    const mk = (tx, f, cls) => { const x = document.createElement('button'); x.textContent = tx; if (cls) x.className = cls; x.onclick = f; b.appendChild(x); return x; };
+    mk('\u25B6 Play', async ev => { const bt = ev.currentTarget; bt.disabled = true; try { await ensureLocal(ep, 'Fetching'); playEp(ep); } catch (e) { msg('libmsg', 'Could not open: ' + (e.message || e), 'err'); } bt.disabled = false; }, 'primary');
     mk('Save to Downloads', async ev => {
-      const bt = ev.currentTarget; bt.disabled = true; msg('libmsg', 'Saving...'); await sleep(30);
-      const r = String(A.libExport(ep.id, safeName(ep.show ? ep.show + ' - ' + ep.title : ep.title) + '.' + (ep.fmt || 'mp3')));
-      msg('libmsg', r.startsWith('OK:') ? 'Saved to Downloads: ' + r.slice(3) : 'Could not save: ' + r.replace(/^ERR:?\s*/, ''), r.startsWith('OK:') ? 'ok' : 'err'); bt.disabled = false;
+      const bt = ev.currentTarget; bt.disabled = true;
+      try {
+        await ensureLocal(ep, 'Fetching'); msg('libmsg', 'Saving...'); await sleep(30);
+        const r = String(A.libExport(ep.id, safeName(ep.show ? ep.show + ' - ' + ep.title : ep.title) + '.' + (ep.fmt || 'mp3')));
+        msg('libmsg', r.startsWith('OK:') ? 'Saved to Downloads: ' + r.slice(3) : 'Could not save: ' + r.replace(/^ERR:?\s*/, ''), r.startsWith('OK:') ? 'ok' : 'err');
+      } catch (e) { msg('libmsg', 'Could not save: ' + (e.message || e), 'err'); }
+      bt.disabled = false;
     });
-    const del = mk('Delete', () => {
+    const del = mk('Delete', async () => {
       if (!del.classList.contains('arm')) { del.classList.add('arm'); del.textContent = 'Tap again to delete'; setTimeout(() => { del.classList.remove('arm'); del.textContent = 'Delete'; }, 3000); return; }
       if (nowId === ep.id) { lp.pause(); lp.removeAttribute('src'); lp.load(); nowId = null; $('player').hidden = true; }
-      A.libDelete(ep.id); ls('vs_pos_' + ep.id, null); renderLib();
+      const r = String(A.libDelete(ep.id)); ls('vs_pos_' + ep.id, null);
+      FOLDER_EPS = FOLDER_EPS.filter(e => e.id !== ep.id); if (r.startsWith('ERR')) msg('libmsg', 'Delete problem: ' + r.slice(4), 'err'); renderLib();
     }, 'danger');
     box.appendChild(d);
   });
@@ -404,14 +450,104 @@ function playEp(ep) {
   renderLib(); window.scrollTo(0, 0);
 }
 
-/* ---------- tabs ---------- */
+/* ---------- pages, tabs, menu ---------- */
+const PAGES = ['studio', 'lib', 'settings', 'prompt'];
+let curPage = 'studio';
 function showPage(p) {
-  $('pg-studio').hidden = p !== 'studio'; $('pg-lib').hidden = p !== 'lib'; $('buildrow').hidden = p !== 'studio'; if (p !== 'studio' && !S.busy) $('bar').hidden = true;
+  curPage = p;
+  PAGES.forEach(x => { $('pg-' + x).hidden = x !== p; });
+  $('buildrow').hidden = p !== 'studio'; if (p !== 'studio' && !S.busy) $('bar').hidden = true;
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.pg === p));
-  if (p === 'lib') renderLib(); window.scrollTo(0, 0);
+  $('ttl').textContent = { studio: 'Voice Studio', lib: 'Library', settings: 'Settings', prompt: 'Script prompt' }[p];
+  $('menu').hidden = true;
+  if (p === 'lib') { renderLib(); if (A && A.scanStart && (LOC.save || LOC.play)) scanFolders().then(() => { if (curPage === 'lib') renderLib(); }); }
+  if (p === 'prompt') buildPrompt();
+  window.scrollTo(0, 0);
 }
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showPage(b.dataset.pg));
-window.vsBack = () => { if (!$('pg-lib').hidden) { showPage('studio'); return true; } return false; };
+$('menubtn').onclick = e => { e.stopPropagation(); $('menu').hidden = !$('menu').hidden; };
+document.addEventListener('click', e => { if (!$('menu').hidden && !$('menu').contains(e.target)) $('menu').hidden = true; });
+document.querySelectorAll('#menu button').forEach(b => b.onclick = () => {
+  const m = b.dataset.m; $('menu').hidden = true;
+  if (m === 'reload') location.reload();
+  else if (m === 'settings') showPage('settings');
+  else if (m === 'prompt') showPage('prompt');
+  else if (m === 'update') { showPage('settings'); checkUpdate(true); }
+});
+window.vsBack = () => { if (!$('menu').hidden) { $('menu').hidden = true; return true; } if (curPage !== 'studio') { showPage('studio'); return true; } return false; };
+
+/* settings */
+$('set_defaults').onclick = () => { $('defaults').click(); msg('setmsg', 'Voices and speed reset to Leda, Enceladus, 1.00.', 'ok'); };
+$('set_clearkey').onclick = () => { $('key').value = ''; ls('vs_key', null); msg('setmsg', 'Saved API key removed from this phone.', 'ok'); msg('keymsg', 'Paste your key above.'); };
+
+/* ---------- AI script prompt ---------- */
+const P_IDS = ['p_subject', 'p_style', 'p_pres', 'p_len', 'p_tone', 'p_aud', 'p_verify'];
+(function () { try { const o = JSON.parse(ls('vs_prompt') || '{}'); P_IDS.forEach(id => { if (o[id] === undefined) return; if (id === 'p_verify') $(id).checked = !!o[id]; else $(id).value = o[id]; }); } catch (e) { } })();
+function buildPrompt() {
+  const o = {}; P_IDS.forEach(id => o[id] = id === 'p_verify' ? $(id).checked : $(id).value); ls('vs_prompt', JSON.stringify(o));
+  const style = o.p_style; let pres = +o.p_pres; const mins = +o.p_len, words = mins * 150;
+  if (style === 'audiobook') { pres = 1; $('p_pres').value = '1'; }
+  $('p_pres').disabled = style === 'audiobook';
+  const styleTxt = {
+    informative: 'an informative briefing. ' + (pres === 2 ? 'Emma asks the questions a curious listener would ask; George explains with concrete detail. They hand off naturally.' : 'Emma presents it directly to the listener, in a clear explanatory voice.') + ' Give facts, numbers, dates, causes and consequences.',
+    deepdive: 'a conversational deep dive that builds a story with case studies, turning points and consequences. ' + (pres === 2 ? 'The hosts react to each other, push back, and add context.' : 'Emma talks the listener through it like a thoughtful guide.'),
+    brief: 'a brief, crisp explainer. Get straight to the point, no banter, no padding; every line carries information.',
+    audiobook: 'an audiobook-style narration by a single narrator (Emma). Continuous, well-paced prose in chapters; no chat, no greetings between chapters, no "welcome to the show". Open with a short title line and close with a short sign-off.'
+  }[style];
+  const spk = pres === 2 ? 'Use exactly two speakers: "E" (Emma, host 1) and "G" (George, host 2).' : 'Use exactly one speaker: "E" (Emma). Never use "G".';
+  const sections = mins <= 5 ? '2 to 3 sections' : mins <= 10 ? '3 to 5 sections' : mins <= 20 ? '5 to 7 sections' : '7 to 10 sections';
+  const subj = o.p_subject.trim();
+  const verify = o.p_verify ? `
+RESEARCH AND ACCURACY
+- If you can browse or search, research the subject from reliable sources (official records, academic or archival sources, established reference works) before writing. Prefer primary sources. If you cannot browse, use only what you are confident of and say so.
+- Never invent numbers, dates, names or quotes. When sources disagree, say so in the script ("figures vary between sources") instead of picking one silently.
+- Leave out any claim you cannot support. Do not present rumour or forum posts as fact.
+- After the script, list your sources and any claims you were unsure of, in plain text outside the JSON.
+` : '';
+  $('p_out').value = `You are a scriptwriter for a text-to-speech audio production. Write a complete script for ${styleTxt}
+
+SUBJECT: ${subj || '[Name the subject here, or I will give it to you in my next message]'}
+${o.p_aud.trim() ? 'AUDIENCE AND FOCUS: ' + o.p_aud.trim() + '\n' : ''}TONE: ${o.p_tone}
+LENGTH: about ${mins} minutes spoken, which is about ${words} words in total at 150 words per minute. Count your words and keep within 10 percent. Plan ${sections}.
+${verify}
+OUTPUT FORMAT (strict)
+Reply with ONE JSON code block and nothing before it. The JSON must match this shape exactly:
+
+{"title": "Episode title", "show": "Show name",
+ "sections": [
+  {"id": "intro", "title": "Introduction", "lines": [
+    ["E", "First line spoken by Emma."]${pres === 2 ? ',\n    ["G", "First line spoken by George."]' : ''}
+  ]}
+ ]}
+
+SPEAKERS
+${spk} Each line is one speaker's turn. Keep each line to one to four sentences and under 600 characters (never over 1000).
+${pres === 2 ? 'Alternate naturally; vary line length; let a host occasionally take two turns in a row.' : 'Vary sentence length and pacing so it never sounds monotone.'}
+
+WRITE FOR THE EAR (the script is read aloud by a speech engine)
+- Spell every number out in words: years ("eighteen sixty-three"), money ("two point five million pounds"), percentages ("twelve percent"), dates, times, distances and units.
+- No digits, symbols, abbreviations, markdown, brackets, bullet points, emoji, stage directions or sound effects. Expand abbreviations and acronyms the first time unless they are spoken as words.
+- Respell names or words a speech engine might mispronounce the way they should sound (for example write "Cawlder" for "Calder"), only where needed.
+- Use plain punctuation. Commas and full stops control pacing. Prefer short sentences. No long lists in one line.
+- ${style === 'audiobook' ? 'Use one section per chapter, with a clear chapter title in the section title.' : 'The first line welcomes listeners and names the show; the last lines thank the listener' + (o.p_verify ? ', and end with a one-line note that figures from some sources vary where that is true.' : '.')}
+
+CHECK BEFORE YOU REPLY
+- JSON is valid (straight double quotes, no trailing commas, no comments).
+- Only the allowed speaker codes appear.
+- No digits anywhere in the spoken text.
+- Total length is near ${words} words.
+
+Now write the script.`;
+}
+P_IDS.forEach(id => $(id).addEventListener('input', buildPrompt)); P_IDS.forEach(id => $(id).addEventListener('change', buildPrompt));
+$('p_copy').onclick = async () => {
+  const tx = $('p_out').value; let ok = false;
+  try { if (A && A.copyText) ok = String(A.copyText(tx)) === 'OK'; } catch (e) { }
+  if (!ok) { try { await navigator.clipboard.writeText(tx); ok = true; } catch (e) { $('p_out').select(); try { ok = document.execCommand('copy'); } catch (e2) { } } }
+  msg('p_msg', ok ? 'Copied. Paste it into your AI chat, then tell it the subject if you left that blank.' : 'Could not copy automatically. Long-press the text to select it.', ok ? 'ok' : 'err');
+};
+$('p_share').onclick = () => { if (A && A.shareText) A.shareText('Voice Studio script prompt', $('p_out').value); else msg('p_msg', 'Sharing works inside the Android app.', 'err'); };
+$('p_save').onclick = () => exportBlob(new Blob([$('p_out').value], { type: 'text/plain' }), 'Voice Studio script prompt.txt', 'text/plain', 'p_msg');
 
 /* ---------- app updates (GitHub Releases) ---------- */
 const REPO = 'Thebadgamer98/voice-studio';
@@ -458,5 +594,6 @@ async function runUpdate(rel) {
 $('chkupd').onclick = () => checkUpdate(true);
 if (A) setTimeout(() => { const d = new Date().toISOString().slice(0, 10); if (ls('vs_updchk') !== d) { ls('vs_updchk', d); checkUpdate(false); } }, 1500);
 
+if (A && A.locations) readLocs();
 render();
 if (key()) msg('keymsg', 'Key saved on this phone. Tap "Save & test key" to check it.');
