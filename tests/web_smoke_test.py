@@ -1,0 +1,84 @@
+import base64, struct, math, json, http.server, threading, functools, os, sys
+from playwright.sync_api import sync_playwright
+WWW="/home/claude/vs/www"
+def wav(sec, hz):
+    n=int(24000*sec); pcm=b"".join(struct.pack("<h", int(8000*math.sin(2*math.pi*hz*i/24000))) for i in range(n))
+    return b"RIFF"+struct.pack("<I",36+len(pcm))+b"WAVEfmt "+struct.pack("<IHHIIHH",16,1,1,24000,48000,2,16)+b"data"+struct.pack("<I",len(pcm))+pcm
+class H(http.server.SimpleHTTPRequestHandler):
+    def __init__(s,*a,**k): super().__init__(*a,directory=WWW,**k)
+    def log_message(s,*a): pass
+srv=http.server.ThreadingHTTPServer(("127.0.0.1",8765),H); threading.Thread(target=srv.serve_forever,daemon=True).start()
+MOCK="""
+(function(){
+ const files={}, lib={}; window.__files=files; window.__lib=lib;
+ window.Android={
+  libList(){return JSON.stringify(Object.values(lib).map(x=>x.meta).sort((a,b)=>b.created.localeCompare(a.created)))},
+  libBegin(id){lib[id]={chunks:[],meta:null};return 'OK'},
+  libAppend(id,c){lib[id].chunks.push(c);return 'OK'},
+  libEnd(id,m){const mm=JSON.parse(m);let n=0;lib[id].chunks.forEach(c=>n+=atob(c).length);mm.size=n;lib[id].meta=mm;return 'OK'},
+  libDelete(id){delete lib[id];return 'OK'},
+  libExport(id,name){files[name]=lib[id].chunks.length;return 'OK:Download/Voice Studio/'+name},
+  exportBegin(n,m){files['_t_'+n]=[];return n},
+  exportAppend(t,c){files['_t_'+t].push(c.length);return 'OK'},
+  exportEnd(t){files[t]=files['_t_'+t].length;return 'OK:Download/Voice Studio/'+t},
+  keepAwake(b){window.__awake=b}
+ };
+})();
+"""
+calls=[]
+def main():
+  with sync_playwright() as p:
+    b=p.chromium.launch(executable_path="/usr/bin/google-chrome",args=["--no-sandbox","--autoplay-policy=no-user-gesture-required"])
+    ctx=b.new_context(viewport={"width":400,"height":850}); pg=ctx.new_page(); errs=[]
+    pg.on("pageerror",lambda e:errs.append(str(e))); pg.on("console",lambda m: errs.append("console:"+m.text) if m.type=="error" else None)
+    ctx.add_init_script(MOCK)
+    def g(route):
+        u=route.request.url
+        if "texttospeech" in u and "/voices" in u:
+            route.fulfill(status=200,content_type="application/json",headers={"access-control-allow-origin":"*"},body=json.dumps({"voices":[{"name":"en-GB-Chirp3-HD-Leda"}]*30}))
+        elif "text:synthesize" in u:
+            bd=json.loads(route.request.post_data); calls.append((bd["voice"]["name"],len(bd["input"]["text"].encode())))
+            hz=220 if "Leda" in bd["voice"]["name"] else 140
+            route.fulfill(status=200,content_type="application/json",headers={"access-control-allow-origin":"*"},body=json.dumps({"audioContent":base64.b64encode(wav(0.2+len(bd["input"]["text"])/600,hz)).decode()}))
+        else: route.continue_()
+    ctx.route("**/texttospeech.googleapis.com/**",g)
+    pg.goto("http://127.0.0.1:8765/index.html"); pg.wait_for_selector(".v")
+    print("voices:",pg.locator(".v").count(),"| Emma slot:",pg.inner_text("#sE"),"| George slot:",pg.inner_text("#sG"),"| rate:",pg.inner_text("#rv"))
+    print("script:",pg.inner_text("#scriptsum").replace("\n"," / "))
+    # offline audition of saved clip (no network call)
+    pg.locator(".v").nth(5).get_by_text("Play").click(); pg.wait_for_timeout(600)
+    print("clip playing:",pg.evaluate("S.audio&&S.audio.src.slice(0,22)"),"google calls so far:",len(calls))
+    # no key -> build error
+    pg.click("#build"); print("no-key msg:",pg.inner_text("#bmsg")[:60])
+    pg.fill("#key","TESTKEY"); pg.click("#testkey"); pg.wait_for_timeout(400); print("key test:",pg.inner_text("#keymsg"))
+    # upload text script
+    open("/tmp/s.txt","w").write("Title: Test Ep\n# Intro\nEmma: Hello there.\nGeorge: Hi, Emma. "+("Long sentence number one. "*30)+"\n# Two\nEmma: **Bye**\n")
+    pg.set_input_files("#file","/tmp/s.txt"); pg.wait_for_timeout(300); print("text upload:",pg.inner_text("#scriptmsg"),"|",pg.inner_text("#scriptsum").replace("\n"," / "))
+    open("/tmp/bad.json","w").write('{"sections":[{"lines":[["X","hi"]]}]}'); pg.set_input_files("#file","/tmp/bad.json"); pg.wait_for_timeout(300); print("bad json:",pg.inner_text("#scriptmsg"))
+    open("/tmp/s.json","w").write(json.dumps({"title":"JSON Ep","show":"Test Show","sections":[{"title":"a","lines":[["E","One."],["G","Two."],["G","Three."],["E","Four."],["G","Five."]]}]}))
+    pg.set_input_files("#file","/tmp/s.json"); pg.wait_for_timeout(300); print("json upload:",pg.inner_text("#scriptmsg"))
+    calls.clear()
+    pg.click("#build"); pg.wait_for_selector("#dlmp3",timeout=60000)
+    print("build msg:",pg.inner_text("#bmsg")); print("voices used:",sorted(set(c[0] for c in calls)),"calls",len(calls),"awake now",pg.evaluate("window.__awake"))
+    print("lib:",pg.evaluate("Android.libList()")[:200])
+    pg.click("#dlmp3"); pg.wait_for_timeout(300); print("dl mp3:",pg.inner_text("#dlmsg"))
+    pg.click("#dlwav"); pg.wait_for_timeout(800); print("dl wav:",pg.inner_text("#dlmsg"))
+    # long-text splitting test
+    pg.evaluate("setScript(parseScript('Emma: '+('A fairly long sentence goes here. '.repeat(250)),'long.txt'),'long.txt')")
+    calls.clear(); pg.click("#build"); pg.wait_for_selector("#dlmp3",timeout=60000); print("split calls bytes:",[c[1] for c in calls])
+    # library tab
+    pg.click(".tabs button[data-pg=lib]"); pg.wait_for_selector(".ep"); print("episodes:",pg.locator(".ep").count())
+    # serve mp3 for playback test
+    mp3=pg.evaluate("(async()=>{const r=await fetch(S.last.mp3? URL.createObjectURL(S.last.mp3):'');return (await r.arrayBuffer()).byteLength})()")
+    print("last mp3 bytes:",mp3)
+    ctx.route("**/lib/*.mp3",lambda r:r.fulfill(status=200,content_type="audio/mpeg",body=open("/tmp/last.mp3","rb").read()) if os.path.exists("/tmp/last.mp3") else r.fulfill(status=404))
+    b64=pg.evaluate("(async()=>{const u=new Uint8Array(await S.last.mp3.arrayBuffer());return bytesToB64(u)})()"); open("/tmp/last.mp3","wb").write(base64.b64decode(b64))
+    pg.locator(".ep").first.get_by_text("Play").click(); pg.wait_for_timeout(1200)
+    print("player:",pg.evaluate("[lp.src.slice(-14),lp.readyState,lp.duration,!lp.paused]"))
+    pg.screenshot(path="/home/claude/vs/test/lib.png")
+    # delete
+    d=pg.locator(".ep").first.get_by_text("Delete"); d.click(); d.click(); pg.wait_for_timeout(200); print("after delete:",pg.locator(".ep").count())
+    pg.click(".tabs button[data-pg=studio]"); pg.evaluate("window.scrollTo(0,0)"); pg.screenshot(path="/home/claude/vs/test/studio.png")
+    pg.reload(); pg.wait_for_selector(".v"); print("persist after reload: key",pg.input_value("#key"),"| script",pg.inner_text("#scriptsum").split("\n")[0],"| E",pg.inner_text("#sE"))
+    print("ERRORS:",errs); b.close()
+main()

@@ -1,0 +1,6 @@
+# Signing key: keep OFF GitHub. Updates only install over an existing app if signed with the same key.
+*.keystore
+*.jks
+build/
+out/
+*.apk

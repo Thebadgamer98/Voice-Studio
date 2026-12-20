@@ -1,0 +1,21 @@
+# Roadmap
+
+Worked through one item at a time. Tick the box and note the version when an item ships.
+Status: `[ ]` not started, `[~]` in progress, `[x]` done.
+
+## Order of work (small and safe first)
+
+1. [ ] **Collapsible "3. Voices"** - fold the card down once voices are picked; show just the two chosen names when collapsed; remember open/closed.
+2. [ ] **Sticky Build button** - "Build the full podcast" pinned at the bottom of the Studio screen, just above the Studio/Library tabs, with progress shown there.
+3. [ ] **Output format option** - choose MP3 (default) or WAV for the saved episode. (WAV is large: about 170 MB for 30 minutes.)
+4. [ ] **API usage tracking** - count characters sent to Google per build/preview/audition and show this month and all-time totals against the Chirp 3 HD free allowance. *Feasibility:* Google gives no usage API for a plain key, so this is a local counter for this phone only; the Google Cloud console stays the source of truth. Reset-by-month, never counts cached lines.
+5. [ ] **Hamburger menu** - Reload, Settings, Check for updates, Export AI prompt. Settings holds key, defaults, output format, save location.
+6. [ ] **Script-prompt exporter** - generates a generic prompt to hand to any AI so it writes a script in this app's format. Options: 1 or 2 presenters, audiobook style, brief informative, long deep-dive, tone, target length. The user only supplies the subject.
+7. [ ] **Choose save and play location** - from the Library menu, pick a folder (Android folder picker, so OneDrive/Drive/local all work via their apps) for saving episodes, and play episodes from that folder. *Needs:* persisted folder permission, reading episodes through the folder URI, a "library lives here" index.
+8. [ ] **In-app updates** - check the newest GitHub Release, download the APK and hand it to Android's installer. *Needs:* releases published with the APK attached, same signing key every time, install-packages permission, version compare.
+
+## Notes and decisions
+
+- The API key is never stored in the repo or APK; it lives in the app on the phone.
+- The signing keystore is kept off GitHub. Releases are built locally and attached by hand (or by a CI secret later).
+- Background audio with the screen off is not guaranteed yet (would need a media foreground service); revisit after item 7.

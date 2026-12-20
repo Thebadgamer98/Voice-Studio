@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Voice Studio</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+
+<div class="wrap" id="pg-studio">
+  <h1>Voice Studio</h1>
+  <p class="sub">Upload a script, pick two British Chirp 3 HD hosts, build the podcast, listen in the Library.</p>
+
+  <div class="card keycard" id="keycard">
+    <h2><span class="step">1</span>Google API key</h2>
+    <label><span class="arrow">&#9660;&#9660;&#9660;</span> PASTE YOUR API KEY IN THIS BOX <span class="arrow">&#9660;&#9660;&#9660;</span></label>
+    <div class="row">
+      <div><input id="key" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="AIza..."></div>
+      <div class="fit"><button class="primary" id="testkey">Save &amp; test key</button></div>
+    </div>
+    <div class="msg" id="keymsg">Saved on this phone only. You paste it once.</div>
+  </div>
+
+  <div class="card">
+    <h2><span class="step">2</span>Script</h2>
+    <div class="sum" id="scriptsum"></div>
+    <div class="row" style="margin-top:10px">
+      <div class="fit"><button class="primary" id="upload">Upload script&hellip;</button><input type="file" id="file" accept=".json,.txt,.md,application/json,text/plain" hidden></div>
+      <div class="fit"><button id="resetscript">Use built-in Yard Gamble</button></div>
+    </div>
+    <details id="pastebox"><summary>Or paste a script</summary>
+      <textarea id="paste" style="min-height:140px;margin-top:8px" spellcheck="false" placeholder='Paste script.json, or plain text like:&#10;# Introduction&#10;Emma: Welcome to the show.&#10;George: Thanks, Emma.'></textarea>
+      <div class="row" style="margin-top:8px"><div class="fit"><button id="usepaste">Use pasted script</button></div></div>
+    </details>
+    <div class="msg" id="scriptmsg"></div>
+    <details><summary>Script formats</summary>
+      <p class="sub" style="margin:8px 0 0"><b>JSON:</b> <code>{"title":"...","show":"...","sections":[{"title":"...","lines":[["E","Emma line"],["G","George line"]]}]}</code><br>
+      <b>Text:</b> lines starting <code>Emma:</code> / <code>George:</code> (or <code>E:</code> / <code>G:</code>). A line starting with <code>#</code> starts a new section. Spell numbers out.</p>
+    </details>
+  </div>
+
+  <div class="card">
+    <h2><span class="step">3</span>Voices</h2>
+    <div class="row" style="margin-bottom:12px">
+      <div style="flex:3 1 260px"><label>Sample text (edit it to hear anything; needs the key)</label>
+        <textarea id="sample"></textarea></div>
+      <div><label>Speaking rate: <span id="rv">1.00</span></label>
+        <input id="rate" type="range" min="0.80" max="1.20" step="0.01" value="1.00" style="width:100%">
+        <label style="margin-top:10px">Show</label>
+        <div class="seg"><button data-f="all" class="on">All</button><button data-f="FEMALE">Female</button><button data-f="MALE">Male</button></div></div>
+    </div>
+    <div class="row" style="margin-bottom:12px">
+      <div class="slot"><label>Host 1 &middot; Emma ("E" lines)</label><b id="sE"></b></div>
+      <div class="slot"><label>Host 2 &middot; George ("G" lines)</label><b id="sG"></b></div>
+    </div>
+    <div class="row" style="margin-bottom:12px"><div class="fit"><button id="defaults">Reset to my picks (Leda &amp; Enceladus)</button></div></div>
+    <div class="grid" id="grid"></div>
+    <div class="msg" id="smsg">The 30 voice samples are saved in the app, so auditioning works offline.</div>
+  </div>
+
+  <div class="card">
+    <h2><span class="step">4</span>Build</h2>
+    <div class="row">
+      <div class="fit"><button id="prev">&#9654; Preview opening (4 lines)</button></div>
+      <div class="fit"><button class="go" id="build">Build the full podcast</button></div>
+    </div>
+    <div class="msg" id="bmsg"></div>
+    <div class="bar" id="bar" hidden><i></i></div>
+    <div id="out"></div>
+  </div>
+</div>
+
+<div class="wrap" id="pg-lib" hidden>
+  <h1>Library</h1>
+  <p class="sub">Episodes you have built. They stay on this phone.</p>
+  <div class="card" id="player" hidden>
+    <h2>Now playing</h2>
+    <div id="nowtitle" style="font-weight:600"></div>
+    <audio id="lp" controls preload="metadata"></audio>
+    <div class="row speed" style="margin-top:10px;gap:6px">
+      <div class="fit"><button id="back15">&minus;15s</button></div>
+      <div class="fit"><button id="fwd30">+30s</button></div>
+      <div class="fit" id="speeds"></div>
+    </div>
+  </div>
+  <div id="eps"></div>
+  <div class="msg" id="libmsg"></div>
+</div>
+
+<nav class="tabs"><button data-pg="studio" class="on">Studio</button><button data-pg="lib">Library</button></nav>
+
+<script src="clips.js"></script>
+<script src="default_script.js"></script>
+<script src="app.js"></script>
+</body></html>
