@@ -12,7 +12,9 @@ An Android app that turns a script into a two-host podcast using Google Cloud **
 | **Library** | Play finished episodes (speed control, resume where you left off), save them to Downloads, delete them. |
 
 - All 30 en-GB Chirp 3 HD voice samples are bundled, so auditioning is free and works offline.
-- Builds an MP3 (96 kbps mono) on-device; a WAV can also be saved.
+- Builds MP3 (96 kbps mono, default) or WAV on-device; the other format can be saved on demand.
+- Voices card folds away once you've picked; the green **Build** button stays pinned above the tabs.
+- Checks GitHub Releases for updates and installs them from inside the app (see [RELEASING.md](RELEASING.md)).
 - Long lines are split automatically to stay under Google's 5,000-byte request limit; failed builds keep the lines already rendered, so you can resume.
 
 ## Install
@@ -65,4 +67,4 @@ ROADMAP.md planned work, tracked here
 
 ## Status
 
-Version 1.0. The web layer is tested in a headless browser; the Android shell has been built and signature-verified but is still being proven on real devices. See [ROADMAP.md](ROADMAP.md).
+Version 1.1. The web layer is tested in a headless browser; the Android shell has been built and signature-verified but is still being proven on real devices. See [ROADMAP.md](ROADMAP.md).

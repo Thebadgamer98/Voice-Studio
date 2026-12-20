@@ -9,6 +9,7 @@
 <div class="wrap" id="pg-studio">
   <h1>Voice Studio</h1>
   <p class="sub">Upload a script, pick two British Chirp 3 HD hosts, build the podcast, listen in the Library.</p>
+  <div class="card updbanner" id="updbanner" hidden></div>
 
   <div class="card keycard" id="keycard">
     <h2><span class="step">1</span>Google API key</h2>
@@ -39,14 +40,15 @@
   </div>
 
   <div class="card">
-    <h2><span class="step">3</span>Voices</h2>
+    <h2 class="fold" id="vhead"><span><span class="step">3</span>Voices</span><span class="vsum" id="vsum"></span><span class="chev" id="vchev">&#9662;</span></h2>
+    <div id="vbody">
     <div class="row" style="margin-bottom:12px">
       <div style="flex:3 1 260px"><label>Sample text (edit it to hear anything; needs the key)</label>
         <textarea id="sample"></textarea></div>
       <div><label>Speaking rate: <span id="rv">1.00</span></label>
         <input id="rate" type="range" min="0.80" max="1.20" step="0.01" value="1.00" style="width:100%">
         <label style="margin-top:10px">Show</label>
-        <div class="seg"><button data-f="all" class="on">All</button><button data-f="FEMALE">Female</button><button data-f="MALE">Male</button></div></div>
+        <div class="seg" id="filterseg"><button data-f="all" class="on">All</button><button data-f="FEMALE">Female</button><button data-f="MALE">Male</button></div></div>
     </div>
     <div class="row" style="margin-bottom:12px">
       <div class="slot"><label>Host 1 &middot; Emma ("E" lines)</label><b id="sE"></b></div>
@@ -55,17 +57,24 @@
     <div class="row" style="margin-bottom:12px"><div class="fit"><button id="defaults">Reset to my picks (Leda &amp; Enceladus)</button></div></div>
     <div class="grid" id="grid"></div>
     <div class="msg" id="smsg">The 30 voice samples are saved in the app, so auditioning works offline.</div>
+    </div>
   </div>
 
   <div class="card">
     <h2><span class="step">4</span>Build</h2>
     <div class="row">
+      <div class="fit"><label>Output format</label><div class="seg" id="fmtseg"><button data-fmt="mp3">MP3 (small)</button><button data-fmt="wav">WAV (large)</button></div></div>
       <div class="fit"><button id="prev">&#9654; Preview opening (4 lines)</button></div>
-      <div class="fit"><button class="go" id="build">Build the full podcast</button></div>
     </div>
-    <div class="msg" id="bmsg"></div>
-    <div class="bar" id="bar" hidden><i></i></div>
+    <div class="msg" id="bmsg">Use the green button at the bottom of the screen to build.</div>
     <div id="out"></div>
+  </div>
+
+  <div class="card">
+    <h2>App</h2>
+    <div class="sum" id="verline">Voice Studio</div>
+    <div class="row" style="margin-top:10px"><div class="fit"><button id="chkupd">Check for updates</button></div></div>
+    <div class="msg" id="updmsg"></div>
   </div>
 </div>
 
@@ -86,7 +95,11 @@
   <div class="msg" id="libmsg"></div>
 </div>
 
-<nav class="tabs"><button data-pg="studio" class="on">Studio</button><button data-pg="lib">Library</button></nav>
+<div id="dock">
+  <div class="bar" id="bar" hidden><i></i></div>
+  <div id="buildrow"><button class="go" id="build">Build the full podcast</button></div>
+  <nav class="tabs"><button data-pg="studio" class="on">Studio</button><button data-pg="lib">Library</button></nav>
+</div>
 
 <script src="clips.js"></script>
 <script src="default_script.js"></script>

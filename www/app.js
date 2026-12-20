@@ -202,10 +202,14 @@ function render() {
     g.appendChild(d);
   });
   $('sE').textContent = short(S.assign.E); $('sG').textContent = short(S.assign.G);
+  $('vsum').textContent = 'Emma: ' + short(S.assign.E) + ' \u00B7 George: ' + short(S.assign.G);
 }
+function setVoicesOpen(o) { $('vbody').hidden = !o; $('vhead').classList.toggle('shut', !o); $('vsum').style.display = o ? 'none' : ''; ls('vs_voices_open', o ? '1' : '0'); }
+$('vhead').onclick = () => setVoicesOpen($('vbody').hidden);
+setVoicesOpen(ls('vs_voices_open') !== '0');
 function assign(h, n) { S.assign[h] = n; ls('vs_assign', JSON.stringify(S.assign)); render(); }
-document.querySelectorAll('.seg button').forEach(b => b.onclick = () => {
-  document.querySelectorAll('.seg button').forEach(x => x.classList.remove('on')); b.classList.add('on'); S.filter = b.dataset.f; render();
+document.querySelectorAll('#filterseg button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#filterseg button').forEach(x => x.classList.remove('on')); b.classList.add('on'); S.filter = b.dataset.f; render();
 });
 $('rate').oninput = () => { $('rv').textContent = rate().toFixed(2); ls('vs_rate', $('rate').value); setScript(S.script, S.scriptName, false); };
 $('defaults').onclick = () => {
@@ -248,9 +252,17 @@ async function exportBlob(blob, name, mime, statusId) {
   } catch (e) { msg(statusId, 'Could not save: ' + (e.message || e), 'err'); }
 }
 
+/* ---------- output format ---------- */
+S.fmt = ls('vs_fmt') === 'wav' ? 'wav' : 'mp3';
+function setFmt(f) { S.fmt = f; ls('vs_fmt', f); document.querySelectorAll('#fmtseg button').forEach(b => b.classList.toggle('on', b.dataset.fmt === f)); }
+document.querySelectorAll('#fmtseg button').forEach(b => b.onclick = () => setFmt(b.dataset.fmt));
+setFmt(S.fmt);
+
 /* ---------- build ---------- */
-function setBusy(b) { S.busy = b; $('build').disabled = b; $('prev').disabled = b; if (A && A.keepAwake) A.keepAwake(b); }
+const BUILD_LABEL = 'Build the full podcast';
+function setBusy(b) { S.busy = b; $('build').disabled = b; $('prev').disabled = b; if (!b) $('build').textContent = BUILD_LABEL; if (A && A.keepAwake) A.keepAwake(b); }
 function bar(p) { const b = $('bar'); b.hidden = false; b.firstElementChild.style.width = (p * 100).toFixed(1) + '%'; }
+function btn(t) { if (S.busy) $('build').textContent = t; }
 
 $('prev').onclick = async () => {
   if (S.busy) return; setBusy(true); msg('bmsg', 'Rendering preview...');
@@ -294,22 +306,25 @@ $('build').onclick = async () => {
   msg('bmsg', 'Rendering ' + L.length + ' lines (' + chars.toLocaleString() + ' characters)...'); bar(0);
   try {
     const res = new Array(L.length); let done = 0, next = 0;
-    const worker = async () => { while (next < L.length) { const i = next++; res[i] = await synth(L[i].t, S.assign[L[i].spk]); done++; bar(done / L.length * .7); msg('bmsg', 'Rendered ' + done + ' of ' + L.length + ' lines...'); } };
+    const worker = async () => { while (next < L.length) { const i = next++; res[i] = await synth(L[i].t, S.assign[L[i].spk]); done++; bar(done / L.length * .7); msg('bmsg', 'Rendered ' + done + ' of ' + L.length + ' lines...'); btn('Rendering ' + done + ' / ' + L.length); } };
     await Promise.all([worker(), worker(), worker()]);
     const parts = [sil(.8)]; let prev = null, psi = null;
     L.forEach((l, i) => { if (prev !== null) parts.push(sil(l.si !== psi ? 0.9 : (prev === l.spk ? 0.28 : 0.42))); parts.push(res[i]); prev = l.spk; psi = l.si; });
     parts.push(sil(1.5));
     const pcm = cat(parts), secs = pcm.length / 24000, mm = fmtDur(secs);
     res.length = 0; parts.length = 0;
-    msg('bmsg', 'Rendered ' + L.length + ' lines, ' + mm + ' long. Making the MP3...');
-    const mp3 = await encodeMp3(pcm, f => { bar(.7 + f * .25); msg('bmsg', 'Making the MP3... ' + Math.round(f * 100) + '%'); });
-    S.last = { pcm, mp3, title: S.script.title, show: S.script.show, secs };
+    let audio;
+    if (S.fmt === 'mp3') {
+      msg('bmsg', 'Rendered ' + L.length + ' lines, ' + mm + ' long. Making the MP3...');
+      audio = await encodeMp3(pcm, f => { bar(.7 + f * .25); msg('bmsg', 'Making the MP3... ' + Math.round(f * 100) + '%'); btn('MP3 ' + Math.round(f * 100) + '%'); });
+    } else { msg('bmsg', 'Rendered ' + L.length + ' lines, ' + mm + ' long. Making the WAV...'); btn('Making WAV...'); await sleep(30); audio = wavBlob(pcm); }
+    S.last = { pcm, audio, fmt: S.fmt, title: S.script.title, show: S.script.show, secs };
     let saved = '';
     if (A && A.libBegin) {
-      bar(.96); msg('bmsg', 'Saving to your Library...');
+      bar(.96); msg('bmsg', 'Saving to your Library...'); btn('Saving...');
       const id = 'ep' + Date.now().toString(36);
-      const meta = { id, title: S.script.title, show: S.script.show || '', secs: Math.round(secs), lines: L.length, voices: voices.E + ' & ' + voices.G, rate: rate(), created: new Date().toISOString() };
-      const r = await pushToNative(() => { const x = A.libBegin(id); return String(x).startsWith('ERR') ? x : id; }, (t, c) => A.libAppend(t, c), t => A.libEnd(t, JSON.stringify(meta)), mp3);
+      const meta = { id, title: S.script.title, show: S.script.show || '', secs: Math.round(secs), lines: L.length, fmt: S.fmt, voices: voices.E + ' & ' + voices.G, rate: rate(), created: new Date().toISOString() };
+      const r = await pushToNative(() => { const x = A.libBegin(id); return String(x).startsWith('ERR') ? x : id; }, (t, c) => A.libAppend(t, c), t => A.libEnd(t, JSON.stringify(meta)), audio);
       if (String(r).startsWith('ERR')) throw new Error(String(r).slice(4));
       S.last.id = id; saved = ' Saved to your Library.';
     }
@@ -319,15 +334,22 @@ $('build').onclick = async () => {
 };
 
 function showResult(mm, saved) {
-  const L = S.last, url = URL.createObjectURL(L.mp3);
-  msg('bmsg', 'Done: ' + mm + ' long, ' + fmtMB(L.mp3.size) + '.' + (saved || ''), 'ok');
+  const L = S.last, url = URL.createObjectURL(L.audio), other = L.fmt === 'mp3' ? 'wav' : 'mp3';
+  msg('bmsg', 'Done: ' + mm + ' long, ' + fmtMB(L.audio.size) + ' ' + L.fmt.toUpperCase() + '.' + (saved || ''), 'ok');
   $('out').innerHTML = '<audio controls src="' + url + '"></audio><div class="row" style="margin-top:10px">'
-    + '<div class="fit"><button class="primary" id="dlmp3">Save MP3 to Downloads</button></div>'
-    + '<div class="fit"><button id="dlwav">Save WAV to Downloads</button></div>'
+    + '<div class="fit"><button class="primary" id="dlmain">Save ' + L.fmt.toUpperCase() + ' to Downloads</button></div>'
+    + '<div class="fit"><button id="dlalt">Save ' + other.toUpperCase() + ' to Downloads</button></div>'
     + (A ? '<div class="fit"><button id="golib">Open Library</button></div>' : '') + '</div><div class="msg" id="dlmsg"></div>';
-  const base = safeName(L.show + ' - ' + L.title);
-  $('dlmp3').onclick = () => exportBlob(L.mp3, base + '.mp3', 'audio/mpeg', 'dlmsg');
-  $('dlwav').onclick = async () => { $('dlwav').disabled = true; msg('dlmsg', 'Making the WAV...'); await sleep(30); await exportBlob(wavBlob(L.pcm), base + '.wav', 'audio/wav', 'dlmsg'); $('dlwav').disabled = false; };
+  const base = safeName(L.show + ' - ' + L.title), mime = { mp3: 'audio/mpeg', wav: 'audio/wav' };
+  $('dlmain').onclick = () => exportBlob(L.audio, base + '.' + L.fmt, mime[L.fmt], 'dlmsg');
+  $('dlalt').onclick = async () => {
+    $('dlalt').disabled = true; msg('dlmsg', 'Making the ' + other.toUpperCase() + '...'); await sleep(30);
+    try {
+      if (!L.alt) L.alt = other === 'wav' ? wavBlob(L.pcm) : await encodeMp3(L.pcm, f => msg('dlmsg', 'Making the MP3... ' + Math.round(f * 100) + '%'));
+      await exportBlob(L.alt, base + '.' + other, mime[other], 'dlmsg');
+    } catch (e) { msg('dlmsg', String(e.message || e), 'err'); }
+    $('dlalt').disabled = false;
+  };
   if ($('golib')) $('golib').onclick = () => showPage('lib');
 }
 
@@ -354,14 +376,14 @@ function renderLib() {
     const d = document.createElement('div'); d.className = 'ep' + (ep.id === nowId ? ' now' : '');
     const when = ep.created ? new Date(ep.created).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
     const pos = +ls('vs_pos_' + ep.id) || 0;
-    d.innerHTML = '<div class="t">' + esc(ep.title) + '</div><div class="m">' + fmtDur(ep.secs || 0) + ' \u00B7 ' + fmtMB(ep.size || 0) + ' \u00B7 ' + esc(when) + (ep.voices ? ' \u00B7 ' + esc(ep.voices) : '')
+    d.innerHTML = '<div class="t">' + esc(ep.title) + '</div><div class="m">' + fmtDur(ep.secs || 0) + ' \u00B7 ' + fmtMB(ep.size || 0) + ' ' + (ep.fmt || 'mp3').toUpperCase() + ' \u00B7 ' + esc(when) + (ep.voices ? ' \u00B7 ' + esc(ep.voices) : '')
       + (pos > 5 ? ' \u00B7 resume at ' + fmtDur(pos) : '') + '</div><div class="b"></div>';
     const b = d.querySelector('.b');
     const mk = (t, f, cls) => { const x = document.createElement('button'); x.textContent = t; if (cls) x.className = cls; x.onclick = f; b.appendChild(x); return x; };
     mk('\u25B6 Play', () => playEp(ep), 'primary');
     mk('Save to Downloads', async ev => {
       const bt = ev.currentTarget; bt.disabled = true; msg('libmsg', 'Saving...'); await sleep(30);
-      const r = String(A.libExport(ep.id, safeName(ep.show ? ep.show + ' - ' + ep.title : ep.title) + '.mp3'));
+      const r = String(A.libExport(ep.id, safeName(ep.show ? ep.show + ' - ' + ep.title : ep.title) + '.' + (ep.fmt || 'mp3')));
       msg('libmsg', r.startsWith('OK:') ? 'Saved to Downloads: ' + r.slice(3) : 'Could not save: ' + r.replace(/^ERR:?\s*/, ''), r.startsWith('OK:') ? 'ok' : 'err'); bt.disabled = false;
     });
     const del = mk('Delete', () => {
@@ -375,7 +397,7 @@ function renderLib() {
 function playEp(ep) {
   nowId = ep.id; $('player').hidden = false; $('nowtitle').textContent = ep.title;
   const pos = +ls('vs_pos_' + ep.id) || 0;
-  lp.src = '/lib/' + ep.id + '.mp3';
+  lp.src = '/lib/' + ep.id + '.' + (ep.fmt || 'mp3');
   lp.addEventListener('loadedmetadata', function f() { lp.removeEventListener('loadedmetadata', f); if (pos > 5 && pos < (lp.duration || 1e9) - 5) lp.currentTime = pos; lp.playbackRate = +ls('vs_speed') || 1; }, { once: true });
   const p = lp.play(); if (p && p.catch) p.catch(e => msg('libmsg', 'Could not play: ' + e.message, 'err'));
   try { if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({ title: ep.title, artist: ep.show || 'Voice Studio' }); } catch (e) { }
@@ -384,12 +406,57 @@ function playEp(ep) {
 
 /* ---------- tabs ---------- */
 function showPage(p) {
-  $('pg-studio').hidden = p !== 'studio'; $('pg-lib').hidden = p !== 'lib';
+  $('pg-studio').hidden = p !== 'studio'; $('pg-lib').hidden = p !== 'lib'; $('buildrow').hidden = p !== 'studio'; if (p !== 'studio' && !S.busy) $('bar').hidden = true;
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.pg === p));
   if (p === 'lib') renderLib(); window.scrollTo(0, 0);
 }
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showPage(b.dataset.pg));
 window.vsBack = () => { if (!$('pg-lib').hidden) { showPage('studio'); return true; } return false; };
+
+/* ---------- app updates (GitHub Releases) ---------- */
+const REPO = 'Thebadgamer98/voice-studio';
+let VER = null; try { if (A && A.appVersion) VER = JSON.parse(A.appVersion()); } catch (e) { }
+$('verline').textContent = 'Voice Studio ' + (VER ? 'v' + VER.name + ' (build ' + VER.code + ')' : '(browser preview)');
+const verNums = s => (String(s).match(/\d+/g) || []).map(Number);
+function newer(a, b) { const x = verNums(a), y = verNums(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; } return false; }
+async function latestRelease() {
+  const r = await fetch('https://api.github.com/repos/' + REPO + '/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error('GitHub answered HTTP ' + r.status);
+  const j = await r.json(), asset = (j.assets || []).find(a => /\.apk$/i.test(a.name));
+  return { tag: j.tag_name || '', notes: j.body || '', url: asset && asset.browser_download_url, size: asset && asset.size };
+}
+async function checkUpdate(manual) {
+  if (manual) msg('updmsg', 'Checking GitHub...');
+  try {
+    const rel = await latestRelease();
+    if (!rel) { if (manual) msg('updmsg', 'No release has been published on GitHub yet.'); return; }
+    if (VER && !newer(rel.tag, VER.name)) { if (manual) msg('updmsg', 'You are up to date (v' + VER.name + ').', 'ok'); return; }
+    if (!rel.url) { if (manual) msg('updmsg', 'Release ' + rel.tag + ' has no APK attached.', 'err'); return; }
+    showUpdate(rel);
+  } catch (e) { if (manual) msg('updmsg', 'Could not check: ' + (e.message || e), 'err'); }
+}
+function showUpdate(rel) {
+  const b = $('updbanner'); b.hidden = false;
+  b.innerHTML = '<b>Update available: ' + esc(rel.tag) + '</b>' + (rel.size ? ' (' + fmtMB(rel.size) + ')' : '') + '<div class="row" style="margin-top:8px"><div class="fit"><button class="primary" id="doupd">Download &amp; install</button></div></div><div class="msg" id="upst"></div>';
+  msg('updmsg', 'Update available: ' + rel.tag, 'ok');
+  $('doupd').onclick = () => runUpdate(rel);
+}
+async function runUpdate(rel) {
+  if (!A || !A.updateDownload) { msg('upst', 'In-app install only works inside the Android app. Download the APK from the GitHub release page.', 'err'); return; }
+  $('doupd').disabled = true; msg('upst', 'Starting download...');
+  const r = String(A.updateDownload(rel.url)); if (r.startsWith('ERR')) { msg('upst', r.slice(4), 'err'); $('doupd').disabled = false; return; }
+  for (;;) {
+    await sleep(500); let s; try { s = JSON.parse(A.updateStatus()); } catch (e) { continue; }
+    if (s.state === 'downloading') msg('upst', 'Downloading... ' + (s.total ? Math.round(s.done / s.total * 100) + '% of ' + fmtMB(s.total) : fmtMB(s.done)));
+    else if (s.state === 'ready') { msg('upst', 'Downloaded. Handing over to Android...'); const x = String(A.updateInstall()); if (x.startsWith('ERR')) { msg('upst', x.slice(4), 'err'); $('doupd').disabled = false; return; } }
+    else if (s.state === 'confirm') msg('upst', 'Confirm the install in the Android prompt. If it asks, allow installs from this app first, then tap Download & install again.');
+    else if (s.state === 'failed') { msg('upst', 'Update failed: ' + s.msg, 'err'); $('doupd').disabled = false; return; }
+    else if (s.state === 'done') { msg('upst', 'Installed.', 'ok'); return; }
+  }
+}
+$('chkupd').onclick = () => checkUpdate(true);
+if (A) setTimeout(() => { const d = new Date().toISOString().slice(0, 10); if (ls('vs_updchk') !== d) { ls('vs_updchk', d); checkUpdate(false); } }, 1500);
 
 render();
 if (key()) msg('keymsg', 'Key saved on this phone. Tap "Save & test key" to check it.');

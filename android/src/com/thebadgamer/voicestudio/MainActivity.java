@@ -4,6 +4,8 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.app.PendingIntent;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
@@ -33,6 +35,8 @@ import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -159,18 +163,20 @@ public class MainActivity extends Activity {
         if (l.endsWith(".png")) return "image/png";
         if (l.endsWith(".svg")) return "image/svg+xml";
         if (l.endsWith(".mp3")) return "audio/mpeg";
+        if (l.endsWith(".wav")) return "audio/wav";
         return "application/octet-stream";
     }
 
     private WebResourceResponse serve(String path, Map<String, String> reqHeaders) throws IOException {
         if (path == null || path.equals("/") || path.length() == 0) path = "/index.html";
         if (path.contains("..")) return plain(400, "Bad Request", "text/plain", "bad path");
-        if (path.startsWith("/lib/") && path.endsWith(".mp3")) {
+        if (path.startsWith("/lib/") && (path.endsWith(".mp3") || path.endsWith(".wav"))) {
+            String ext = path.substring(path.length() - 3);
             String id = path.substring(5, path.length() - 4);
             if (!ID.matcher(id).matches()) return plain(400, "Bad Request", "text/plain", "bad id");
-            File f = new File(podcasts, id + ".mp3");
+            File f = new File(podcasts, id + "." + ext);
             if (!f.isFile()) return plain(404, "Not Found", "text/plain", "not found");
-            return serveFile(f, reqHeaders);
+            return serveFile(f, reqHeaders, ext.equals("wav") ? "audio/wav" : "audio/mpeg");
         }
         String asset = "www" + path;
         InputStream in;
@@ -200,7 +206,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private WebResourceResponse serveFile(File f, Map<String, String> reqHeaders) throws IOException {
+    private WebResourceResponse serveFile(File f, Map<String, String> reqHeaders, String mime) throws IOException {
         long total = f.length(), start = 0, end = total - 1;
         String range = null;
         if (reqHeaders != null) {
@@ -209,7 +215,7 @@ public class MainActivity extends Activity {
         }
         Map<String, String> h = new HashMap<String, String>();
         h.put("Accept-Ranges", "bytes");
-        h.put("Content-Type", "audio/mpeg");
+        h.put("Content-Type", mime);
         h.put("Cache-Control", "no-store");
         if (range != null && range.startsWith("bytes=")) {
             String[] p = range.substring(6).split("-", 2);
@@ -224,7 +230,7 @@ public class MainActivity extends Activity {
             if (end > total - 1) end = total - 1;
             if (start > end || start >= total) {
                 h.put("Content-Range", "bytes */" + total);
-                return new WebResourceResponse("audio/mpeg", null, 416, "Range Not Satisfiable", h,
+                return new WebResourceResponse(mime, null, 416, "Range Not Satisfiable", h,
                         new java.io.ByteArrayInputStream(new byte[0]));
             }
             long len = end - start + 1;
@@ -233,10 +239,10 @@ public class MainActivity extends Activity {
             while (skipped < start) { long n = fis.skip(start - skipped); if (n <= 0) break; skipped += n; }
             h.put("Content-Range", "bytes " + start + "-" + end + "/" + total);
             h.put("Content-Length", String.valueOf(len));
-            return new WebResourceResponse("audio/mpeg", null, 206, "Partial Content", h, new Limited(fis, len));
+            return new WebResourceResponse(mime, null, 206, "Partial Content", h, new Limited(fis, len));
         }
         h.put("Content-Length", String.valueOf(total));
-        return new WebResourceResponse("audio/mpeg", null, 200, "OK", h, new FileInputStream(f));
+        return new WebResourceResponse(mime, null, 200, "OK", h, new FileInputStream(f));
     }
 
     /* ---------- JS bridge ---------- */
@@ -282,6 +288,16 @@ public class MainActivity extends Activity {
         } finally { in.close(); }
     }
 
+    private File audioOf(String id) {
+        File f = new File(podcasts, id + ".mp3");
+        if (f.isFile()) return f;
+        f = new File(podcasts, id + ".wav");
+        return f.isFile() ? f : null;
+    }
+
+    static volatile String upState = "idle", upMsg = "";
+    static volatile long upDone = 0, upTotal = 0;
+
     private static String err(Exception e) { return "ERR:" + (e.getMessage() == null ? e.toString() : e.getMessage()); }
 
     private class Bridge {
@@ -293,8 +309,8 @@ public class MainActivity extends Activity {
                 if (fs != null) for (File f : fs) {
                     if (!f.getName().endsWith(".json")) continue;
                     String id = f.getName().substring(0, f.getName().length() - 5);
-                    File mp3 = new File(podcasts, id + ".mp3");
-                    if (!mp3.isFile()) continue;
+                    File mp3 = audioOf(id);
+                    if (mp3 == null) continue;
                     try {
                         FileInputStream in = new FileInputStream(f);
                         java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
@@ -344,7 +360,9 @@ public class MainActivity extends Activity {
                 File part = openFiles.remove(id);
                 if (o == null || part == null) return "ERR:not open";
                 o.close();
-                File mp3 = new File(podcasts, id + ".mp3");
+                String fmt = "mp3";
+                try { if ("wav".equals(new JSONObject(metaJson).optString("fmt"))) fmt = "wav"; } catch (Exception e) { }
+                File mp3 = new File(podcasts, id + "." + fmt);
                 if (!part.renameTo(mp3)) throw new IOException("could not finish file");
                 FileOutputStream m = new FileOutputStream(new File(podcasts, id + ".json"));
                 try { m.write(metaJson.getBytes("UTF-8")); } finally { m.close(); }
@@ -356,6 +374,7 @@ public class MainActivity extends Activity {
         public String libDelete(String id) {
             if (!ID.matcher(id).matches()) return "ERR:bad id";
             new File(podcasts, id + ".mp3").delete();
+            new File(podcasts, id + ".wav").delete();
             new File(podcasts, id + ".json").delete();
             return "OK";
         }
@@ -364,9 +383,9 @@ public class MainActivity extends Activity {
         public String libExport(String id, String name) {
             try {
                 if (!ID.matcher(id).matches()) return "ERR:bad id";
-                File f = new File(podcasts, id + ".mp3");
-                if (!f.isFile()) return "ERR:episode file missing";
-                return "OK:" + copyToDownloads(f, name, "audio/mpeg");
+                File f = audioOf(id);
+                if (f == null) return "ERR:episode file missing";
+                return "OK:" + copyToDownloads(f, name, f.getName().endsWith(".wav") ? "audio/wav" : "audio/mpeg");
             } catch (Exception e) { return err(e); }
         }
 
@@ -396,6 +415,75 @@ public class MainActivity extends Activity {
                 return "OK:" + copyToDownloads(f, info[0], info[1]);
             } catch (Exception e) { return err(e); }
             finally { if (f != null) f.delete(); }
+        }
+
+        @JavascriptInterface
+        public String appVersion() {
+            try {
+                android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+                return "{\"name\":\"" + pi.versionName + "\",\"code\":" + pi.versionCode + "}";
+            } catch (Exception e) { return "{\"name\":\"0\",\"code\":0}"; }
+        }
+
+        @JavascriptInterface
+        public String updateStatus() {
+            return "{\"state\":\"" + upState + "\",\"done\":" + upDone + ",\"total\":" + upTotal
+                    + ",\"msg\":" + JSONObject.quote(upMsg) + "}";
+        }
+
+        @JavascriptInterface
+        public String updateDownload(final String url) {
+            if (url == null || !url.startsWith("https://github.com/Thebadgamer98/voice-studio/releases/download/"))
+                return "ERR:Update URL is not from the Voice Studio GitHub releases.";
+            if ("downloading".equals(upState)) return "OK";
+            upState = "downloading"; upMsg = ""; upDone = 0; upTotal = 0;
+            new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                        c.setConnectTimeout(15000);
+                        c.setReadTimeout(30000);
+                        c.setInstanceFollowRedirects(true);
+                        if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
+                        upTotal = c.getContentLength();
+                        File dst = new File(getCacheDir(), "update.apk");
+                        InputStream in = c.getInputStream();
+                        OutputStream o = new FileOutputStream(dst);
+                        try {
+                            byte[] buf = new byte[65536];
+                            int n;
+                            while ((n = in.read(buf)) > 0) { o.write(buf, 0, n); upDone += n; }
+                        } finally { o.close(); in.close(); }
+                        if (dst.length() < 100000) throw new IOException("downloaded file is too small to be the app");
+                        upState = "ready";
+                    } catch (Exception e) { upMsg = String.valueOf(e.getMessage()); upState = "failed"; }
+                }
+            }).start();
+            return "OK";
+        }
+
+        @JavascriptInterface
+        public String updateInstall() {
+            try {
+                File apk = new File(getCacheDir(), "update.apk");
+                if (!"ready".equals(upState) || !apk.isFile()) return "ERR:No downloaded update to install.";
+                PackageInstaller pi = getPackageManager().getPackageInstaller();
+                PackageInstaller.SessionParams sp = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                int sid = pi.createSession(sp);
+                PackageInstaller.Session s = pi.openSession(sid);
+                OutputStream o = s.openWrite("voice_studio", 0, apk.length());
+                pipe(new FileInputStream(apk), o);
+                s.fsync(o);
+                o.close();
+                Intent i = new Intent(MainActivity.this, InstallReceiver.class);
+                i.setAction("com.thebadgamer.voicestudio.INSTALL_STATUS");
+                // FLAG_MUTABLE (1<<25): the system adds the status extras to this intent.
+                PendingIntent pend = PendingIntent.getBroadcast(MainActivity.this, sid, i, PendingIntent.FLAG_UPDATE_CURRENT | 0x02000000);
+                upState = "installing"; upMsg = "";
+                s.commit(pend.getIntentSender());
+                s.close();
+                return "OK";
+            } catch (Exception e) { upState = "failed"; upMsg = String.valueOf(e.getMessage()); return err(e); }
         }
 
         @JavascriptInterface
