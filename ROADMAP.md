@@ -27,3 +27,6 @@ Status: `[ ]` not started, `[~]` in progress, `[x]` done.
 ## 1.5
 - [x] HE-AAC (.m4a) output, encoded on the phone (24/32/48 kbps). Falls back to HE-AAC at 48 kHz input, then AAC-LC, if the phone's encoder refuses.
 - [x] "Test: MP3 vs HE-AAC" button on Studio: same clip as WAV, MP3 and HE-AAC with sizes and MB/hour.
+
+## 1.7
+- [x] Update banner (with the Download & install button) now shows on every page, including Settings. Before, "Update available" appeared in Settings but the button was hidden on the Studio tab.
