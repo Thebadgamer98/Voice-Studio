@@ -23,3 +23,7 @@ Status: `[ ]` not started, `[~]` in progress, `[x]` done.
 ## 1.4
 - [x] Episode files in the save folder are named "Show - Title" (was the internal ID); the info file next to it has the same name. Duplicates get " (2)". Older ID-named episodes still show up.
 - [x] Script library: every script you upload or paste is saved automatically (Studio > Saved scripts) and copied to a `Scripts` subfolder of your save folder. Tap to reuse, double-tap Delete to remove.
+
+## 1.5
+- [x] HE-AAC (.m4a) output, encoded on the phone (24/32/48 kbps). Falls back to HE-AAC at 48 kHz input, then AAC-LC, if the phone's encoder refuses.
+- [x] "Test: MP3 vs HE-AAC" button on Studio: same clip as WAV, MP3 and HE-AAC with sizes and MB/hour.

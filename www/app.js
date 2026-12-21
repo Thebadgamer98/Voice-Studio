@@ -289,14 +289,17 @@ async function exportBlob(blob, name, mime, statusId) {
 }
 
 /* ---------- output format ---------- */
-S.fmt = ls('vs_fmt') === 'wav' ? 'wav' : 'mp3';
+S.fmt = ['wav', 'm4a'].includes(ls('vs_fmt')) ? ls('vs_fmt') : 'mp3';
+S.kbps = [24, 32, 48].includes(+ls('vs_kbps')) ? +ls('vs_kbps') : 32;
+const FMTN = { mp3: 'MP3', wav: 'WAV', m4a: 'HE-AAC' };
 function setFmt(f) { S.fmt = f; ls('vs_fmt', f); document.querySelectorAll('button[data-fmt]').forEach(b => b.classList.toggle('on', b.dataset.fmt === f)); }
 document.querySelectorAll('button[data-fmt]').forEach(b => b.onclick = () => setFmt(b.dataset.fmt));
+document.querySelectorAll('select.kbps').forEach(s => { s.value = String(S.kbps); s.onchange = () => { S.kbps = +s.value; ls('vs_kbps', s.value); document.querySelectorAll('select.kbps').forEach(x => x.value = s.value); }; });
 setFmt(S.fmt);
 
 /* ---------- build ---------- */
 const BUILD_LABEL = 'Build the full podcast';
-function setBusy(b) { S.busy = b; $('build').disabled = b; $('prev').disabled = b; if (!b) $('build').textContent = BUILD_LABEL; if (A && A.keepAwake) A.keepAwake(b); }
+function setBusy(b) { S.busy = b; $('build').disabled = b; $('prev').disabled = b; $('abtest').disabled = b; if (!b) $('build').textContent = BUILD_LABEL; if (A && A.keepAwake) A.keepAwake(b); }
 function bar(p) { const b = $('bar'); b.hidden = false; b.firstElementChild.style.width = (p * 100).toFixed(1) + '%'; }
 function btn(t) { if (S.busy) $('build').textContent = t; }
 
@@ -353,16 +356,29 @@ $('build').onclick = async () => {
     if (S.fmt === 'mp3') {
       msg('bmsg', 'Rendered ' + L.length + ' lines, ' + mm + ' long. Making the MP3...');
       audio = await encodeMp3(pcm, f => { bar(.7 + f * .25); msg('bmsg', 'Making the MP3... ' + Math.round(f * 100) + '%'); btn('MP3 ' + Math.round(f * 100) + '%'); });
+    } else if (S.fmt === 'm4a') {
+      if (!(A && A.libBegin)) throw new Error('HE-AAC needs the Android app (it uses the phone\'s encoder). Pick MP3 or WAV here.');
+      audio = wavBlob(pcm);
     } else { msg('bmsg', 'Rendered ' + L.length + ' lines, ' + mm + ' long. Making the WAV...'); btn('Making WAV...'); await sleep(30); audio = wavBlob(pcm); }
     S.last = { pcm, audio, fmt: S.fmt, title: S.script.title, show: S.script.show, secs };
     let saved = '';
     if (A && A.libBegin) {
       bar(.96); msg('bmsg', 'Saving to your Library...'); btn('Saving...');
       const id = 'ep' + Date.now().toString(36);
-      const meta = { id, fname: safeName((S.script.show ? S.script.show + ' - ' : '') + S.script.title), title: S.script.title, show: S.script.show || '', secs: Math.round(secs), lines: L.length, fmt: S.fmt, voices: voices.E + ' & ' + voices.G, rate: rate(), created: new Date().toISOString() };
+      const meta = { id, fname: safeName((S.script.show ? S.script.show + ' - ' : '') + S.script.title), title: S.script.title, show: S.script.show || '', secs: Math.round(secs), lines: L.length, fmt: S.fmt, kbps: S.kbps, voices: voices.E + ' & ' + voices.G, rate: rate(), created: new Date().toISOString() };
       const r = await pushToNative(() => { const x = A.libBegin(id); return String(x).startsWith('ERR') ? x : id; }, (t, c) => A.libAppend(t, c), t => A.libEnd(t, JSON.stringify(meta)), audio);
       if (String(r).startsWith('ERR')) throw new Error(String(r).slice(4));
       S.last.id = id; saved = ' Saved to your Library.';
+      if (S.fmt === 'm4a') {
+        msg('bmsg', 'Encoding HE-AAC on the phone...'); btn('Encoding HE-AAC...');
+        let fail = '';
+        try { await opWait(s => { const f = s.total ? s.done / s.total : 0; msg('bmsg', (LOC.save && f >= 1 ? 'Copying to your folder... ' : 'Encoding HE-AAC... ') + Math.round(f * 100) + '%'); btn('HE-AAC ' + Math.round(f * 100) + '%'); }); }
+        catch (e) { fail = String(e.message || e); }
+        let ei = ''; try { ei = JSON.parse(A.opStatus()).info || ''; } catch (e) { }
+        if (!ei) throw new Error('HE-AAC encoding failed: ' + (fail || 'no result') + '\nTry MP3, or the test button to check this phone\'s encoder.');
+        S.last.codec = ei.split('|')[0]; S.last.encBytes = +ei.split('|')[1] || 0;
+        saved = fail ? ' Folder copy failed (' + fail + '); kept on the phone instead.' : (LOC.save ? ' Saved to folder: ' + LOC.save.label + '.' : ' Saved to your Library.');
+      } else
       if (LOC.save) { msg('bmsg', 'Copying to your folder: ' + LOC.save.label + '...'); btn('Copying to folder...'); try { await opWait(s => msg('bmsg', 'Copying to your folder... ' + (s.total ? Math.round(s.done / s.total * 100) + '%' : ''))); saved = ' Saved to folder: ' + LOC.save.label + '.'; } catch (e) { saved = ' Folder copy failed (' + (e.message || e) + '); kept on the phone instead.'; } }
     }
     bar(1); showResult(mm, saved);
@@ -371,7 +387,13 @@ $('build').onclick = async () => {
 };
 
 function showResult(mm, saved) {
-  const L = S.last, url = URL.createObjectURL(L.audio), other = L.fmt === 'mp3' ? 'wav' : 'mp3';
+  const L = S.last;
+  if (L.fmt === 'm4a') {
+    msg('bmsg', 'Done: ' + mm + ' long, ' + fmtMB(L.encBytes) + ' ' + (L.codec || 'HE-AAC') + '.' + (saved || ''), 'ok');
+    $('out').innerHTML = '<div class="row" style="margin-top:10px"><div class="fit"><button class="primary" id="golib">Open Library to play or save it</button></div></div>';
+    $('golib').onclick = () => showPage('lib'); return;
+  }
+  const url = URL.createObjectURL(L.audio), other = L.fmt === 'mp3' ? 'wav' : 'mp3';
   msg('bmsg', 'Done: ' + mm + ' long, ' + fmtMB(L.audio.size) + ' ' + L.fmt.toUpperCase() + '.' + (saved || ''), 'ok');
   $('out').innerHTML = '<audio controls src="' + url + '"></audio><div class="row" style="margin-top:10px">'
     + '<div class="fit"><button class="primary" id="dlmain">Save ' + L.fmt.toUpperCase() + ' to Downloads</button></div>'
@@ -389,6 +411,35 @@ function showResult(mm, saved) {
   };
   if ($('golib')) $('golib').onclick = () => showPage('lib');
 }
+
+
+/* ---------- codec test: MP3 vs HE-AAC ---------- */
+$('abtest').onclick = async () => {
+  if (S.busy) return;
+  if (!(A && A.aacTest)) { msg('bmsg', 'The HE-AAC test only works in the Android app.', 'err'); return; }
+  setBusy(true); $('out').innerHTML = '';
+  try {
+    msg('bmsg', 'Rendering about 30 seconds of the script...');
+    const parts = [sil(.3)]; let prev = null, chars = 0;
+    for (const l of allLines()) { if (chars > 650 || parts.length > 14) break; if (prev) parts.push(sil(prev === l.spk ? 0.28 : 0.42)); parts.push(await synth(l.t, S.assign[l.spk])); prev = l.spk; chars += l.t.length; }
+    const pcm = cat(parts), secs = pcm.length / 24000, wav = wavBlob(pcm);
+    msg('bmsg', 'Making the MP3 (96 kbps)...');
+    const mp3 = await encodeMp3(pcm, f => msg('bmsg', 'Making the MP3... ' + Math.round(f * 100) + '%'));
+    msg('bmsg', 'Encoding HE-AAC ' + S.kbps + ' kbps on the phone...');
+    const r0 = await pushToNative(() => { const x = A.libBegin('aactest'); return String(x).startsWith('ERR') ? x : 'aactest'; }, (tk, c) => A.libAppend(tk, c), tk => 'OK', wav);
+    const st = String(A.aacTest(S.kbps)); if (st.startsWith('ERR')) throw new Error(st.slice(4));
+    const s = await opWait(); let info = []; try { info = String(JSON.parse(A.opStatus()).info || s.msg || '').split('|'); } catch (e) { }
+    const aacBytes = +info[1] || 0, codec = info[0] || 'HE-AAC';
+    const hr = b => (b / secs * 3600 / 1048576).toFixed(0) + ' MB/hour';
+    const row = (name, b, src, extra) => '<div style="margin:10px 0"><b>' + name + '</b> \u00B7 ' + fmtMB(b) + ' \u00B7 ' + hr(b) + (extra || '') + '<br><audio controls preload="none" src="' + src + '"></audio></div>';
+    $('out').innerHTML = '<div class="sum">Same ' + Math.round(secs) + ' second clip, three ways. Listen to each with headphones and in a quiet room, then decide.</div>'
+      + row('WAV (reference)', wav.size, URL.createObjectURL(wav))
+      + row('MP3 96 kbps', mp3.size, URL.createObjectURL(mp3))
+      + row(esc(codec), aacBytes, '/lib/aactest.m4a', ' \u00B7 ' + Math.round((1 - aacBytes / mp3.size) * 100) + '% smaller than MP3');
+    msg('bmsg', 'Test done. If the HE-AAC clip sounds fine, pick HE-AAC above for real builds.', 'ok');
+  } catch (e) { msg('bmsg', String(e.message || e), 'err'); }
+  setBusy(false);
+};
 
 /* ---------- library ---------- */
 const lp = $('lp'); let nowId = null, lastSave = 0;
@@ -453,7 +504,7 @@ function renderLib() {
     const d = document.createElement('div'); d.className = 'ep' + (ep.id === nowId ? ' now' : '');
     const when = ep.created ? new Date(ep.created).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
     const pos = +ls('vs_pos_' + ep.id) || 0;
-    d.innerHTML = '<div class="t">' + esc(ep.title) + (ep.where !== 'phone' ? '<span class="tagw">folder</span>' : '') + '</div><div class="m">' + fmtDur(ep.secs || 0) + ' \u00B7 ' + fmtMB(ep.size || 0) + ' ' + (ep.fmt || 'mp3').toUpperCase() + ' \u00B7 ' + esc(when) + (ep.voices ? ' \u00B7 ' + esc(ep.voices) : '')
+    d.innerHTML = '<div class="t">' + esc(ep.title) + (ep.where !== 'phone' ? '<span class="tagw">folder</span>' : '') + '</div><div class="m">' + fmtDur(ep.secs || 0) + ' \u00B7 ' + fmtMB(ep.size || 0) + ' ' + (FMTN[ep.fmt || 'mp3'] || 'MP3') + ' \u00B7 ' + esc(when) + (ep.voices ? ' \u00B7 ' + esc(ep.voices) : '')
       + (pos > 5 ? ' \u00B7 resume at ' + fmtDur(pos) : '') + '</div><div class="b"></div>';
     const b = d.querySelector('.b');
     const mk = (tx, f, cls) => { const x = document.createElement('button'); x.textContent = tx; if (cls) x.className = cls; x.onclick = f; b.appendChild(x); return x; };

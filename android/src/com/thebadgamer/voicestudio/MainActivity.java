@@ -17,6 +17,10 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaFormat;
+import android.media.MediaMuxer;
 import android.util.Base64;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -227,20 +231,21 @@ public class MainActivity extends Activity {
         if (l.endsWith(".svg")) return "image/svg+xml";
         if (l.endsWith(".mp3")) return "audio/mpeg";
         if (l.endsWith(".wav")) return "audio/wav";
+        if (l.endsWith(".m4a")) return "audio/mp4";
         return "application/octet-stream";
     }
 
     private WebResourceResponse serve(String path, Map<String, String> reqHeaders) throws IOException {
         if (path == null || path.equals("/") || path.length() == 0) path = "/index.html";
         if (path.contains("..")) return plain(400, "Bad Request", "text/plain", "bad path");
-        if (path.startsWith("/lib/") && (path.endsWith(".mp3") || path.endsWith(".wav"))) {
+        if (path.startsWith("/lib/") && (path.endsWith(".mp3") || path.endsWith(".wav") || path.endsWith(".m4a"))) {
             String ext = path.substring(path.length() - 3);
             String id = path.substring(5, path.length() - 4);
             if (!ID.matcher(id).matches()) return plain(400, "Bad Request", "text/plain", "bad id");
             File f = new File(podcasts, id + "." + ext);
             if (!f.isFile()) f = new File(new File(getCacheDir(), "play"), id + "." + ext);
             if (!f.isFile()) return plain(404, "Not Found", "text/plain", "not found");
-            return serveFile(f, reqHeaders, ext.equals("wav") ? "audio/wav" : "audio/mpeg");
+            return serveFile(f, reqHeaders, mimeOfExt(ext));
         }
         String asset = "www" + path;
         InputStream in;
@@ -352,16 +357,97 @@ public class MainActivity extends Activity {
         } finally { in.close(); }
     }
 
+    private static String mimeOfExt(String ext) { return ext.equals("wav") ? "audio/wav" : ext.equals("m4a") ? "audio/mp4" : "audio/mpeg"; }
+    private static final String[] EXTS = {"mp3", "wav", "m4a"};
+
     private File audioOf(String id) {
-        File f = new File(podcasts, id + ".mp3");
-        if (f.isFile()) return f;
-        f = new File(podcasts, id + ".wav");
-        if (f.isFile()) return f;
         File pd = new File(getCacheDir(), "play");
-        f = new File(pd, id + ".mp3");
-        if (f.isFile()) return f;
-        f = new File(pd, id + ".wav");
-        return f.isFile() ? f : null;
+        for (String x : EXTS) { File f = new File(podcasts, id + "." + x); if (f.isFile()) return f; }
+        for (String x : EXTS) { File f = new File(pd, id + "." + x); if (f.isFile()) return f; }
+        return null;
+    }
+
+    /** WAV (24 kHz mono 16-bit, 44-byte header) -> .m4a. Tries HE-AAC first, then fallbacks. Returns a description of what was used. */
+    private String encodeAac(File wav, File out, int kbps) throws Exception {
+        String[] tries = {"HE-AAC|5|24000|" + kbps, "HE-AAC (48 kHz input)|5|48000|" + kbps, "AAC-LC|2|24000|" + Math.max(48, kbps * 2)};
+        Exception last = null;
+        for (String tr : tries) {
+            String[] p = tr.split("\\|");
+            try {
+                aacOnce(wav, out, Integer.parseInt(p[1]), Integer.parseInt(p[2]), Integer.parseInt(p[3]));
+                return p[0] + " " + p[3] + " kbps";
+            } catch (Exception e) { last = e; out.delete(); }
+        }
+        throw new IOException("This phone's AAC encoder failed: " + (last == null ? "unknown" : last.getMessage()));
+    }
+
+    private void aacOnce(File wav, File out, int profile, int rate, int kbps) throws Exception {
+        MediaCodec codec = null; MediaMuxer mux = null; InputStream in = null;
+        try {
+            MediaFormat f = MediaFormat.createAudioFormat("audio/mp4a-latm", rate, 1);
+            f.setInteger(MediaFormat.KEY_AAC_PROFILE, profile);
+            f.setInteger(MediaFormat.KEY_BIT_RATE, kbps * 1000);
+            f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 32768);
+            codec = MediaCodec.createEncoderByType("audio/mp4a-latm");
+            codec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            codec.start();
+            mux = new MediaMuxer(out.getPath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            in = new FileInputStream(wav);
+            long skipped = 0; while (skipped < 44) { long s = in.skip(44 - skipped); if (s <= 0) break; skipped += s; }
+            long total = wav.length() - 44, readSrc = 0, pts = 0;
+            opTotal = total; opDone = 0;
+            byte[] src = new byte[8192], tmp = new byte[16384];
+            int track = -1; boolean inDone = false, outDone = false, up = rate == 48000;
+            MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+            while (!outDone) {
+                if (!inDone) {
+                    int ix = codec.dequeueInputBuffer(10000);
+                    if (ix >= 0) {
+                        java.nio.ByteBuffer ib = codec.getInputBuffers()[ix];
+                        ib.clear();
+                        int want = up ? 4096 : 8192, n = in.read(src, 0, want);
+                        if (n <= 0) { codec.queueInputBuffer(ix, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true; }
+                        else {
+                            n &= ~1; readSrc += n;
+                            if (up) {
+                                // 24 kHz -> 48 kHz by linear interpolation
+                                int m = 0, samples = n / 2, prev = 0;
+                                for (int i = 0; i < samples; i++) {
+                                    int s = (short) ((src[2 * i] & 0xff) | (src[2 * i + 1] << 8));
+                                    int mid = (prev + s) / 2;
+                                    tmp[m++] = (byte) mid; tmp[m++] = (byte) (mid >> 8);
+                                    tmp[m++] = (byte) s; tmp[m++] = (byte) (s >> 8);
+                                    prev = s;
+                                }
+                                ib.put(tmp, 0, m);
+                                codec.queueInputBuffer(ix, 0, m, pts, 0);
+                                pts += (long) samples * 2 * 1000000L / rate;
+                            } else {
+                                ib.put(src, 0, n);
+                                codec.queueInputBuffer(ix, 0, n, pts, 0);
+                                pts += (long) (n / 2) * 1000000L / rate;
+                            }
+                            opDone = readSrc;
+                        }
+                    }
+                }
+                int ox = codec.dequeueOutputBuffer(bi, 10000);
+                if (ox == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { track = mux.addTrack(codec.getOutputFormat()); mux.start(); }
+                else if (ox >= 0) {
+                    java.nio.ByteBuffer ob = codec.getOutputBuffers()[ox];
+                    if ((bi.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) bi.size = 0;
+                    if (bi.size > 0 && track >= 0) { ob.position(bi.offset); ob.limit(bi.offset + bi.size); mux.writeSampleData(track, ob, bi); }
+                    codec.releaseOutputBuffer(ox, false);
+                    if ((bi.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outDone = true;
+                }
+            }
+            if (track < 0) throw new IOException("encoder produced no audio");
+        } finally {
+            try { if (in != null) in.close(); } catch (Exception e) { }
+            try { if (codec != null) { codec.stop(); codec.release(); } } catch (Exception e) { }
+            try { if (mux != null) mux.stop(); } catch (Exception e) { }
+            try { if (mux != null) mux.release(); } catch (Exception e) { }
+        }
     }
 
     private Uri treeOf(String kind) {
@@ -400,7 +486,7 @@ public class MainActivity extends Activity {
             String n = e.getKey();
             if (n == null || !n.endsWith(".json")) continue;
             String base = n.substring(0, n.length() - 5);
-            String ext = byName.containsKey(base + ".mp3") ? "mp3" : (byName.containsKey(base + ".wav") ? "wav" : null);
+            String ext = byName.containsKey(base + ".mp3") ? "mp3" : (byName.containsKey(base + ".wav") ? "wav" : (byName.containsKey(base + ".m4a") ? "m4a" : null));
             if (ext == null) continue;
             try {
                 JSONObject o = new JSONObject(readAll(getContentResolver().openInputStream(docUri(tree, e.getValue()[0]))));
@@ -449,7 +535,7 @@ public class MainActivity extends Activity {
                     try { want = cleanName(new JSONObject(metaJson).optString("fname", ""), id); } catch (Exception e) { }
                     String base = want; int k = 2;
                     while (nameTaken(parent, tree, base + "." + fmt) || nameTaken(parent, tree, base + ".json")) base = want + " (" + (k++) + ")";
-                    Uri au = DocumentsContract.createDocument(getContentResolver(), parent, fmt.equals("wav") ? "audio/wav" : "audio/mpeg", base + "." + fmt);
+                    Uri au = DocumentsContract.createDocument(getContentResolver(), parent, mimeOfExt(fmt), base + "." + fmt);
                     if (au == null) throw new IOException("the folder would not let me create a file");
                     OutputStream o = getContentResolver().openOutputStream(au, "w");
                     InputStream in = new FileInputStream(audio);
@@ -521,6 +607,7 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    static volatile String encInfo = "";
     static volatile String upState = "idle", upMsg = "";
     static volatile long upDone = 0, upTotal = 0;
 
@@ -586,8 +673,33 @@ public class MainActivity extends Activity {
                 File part = openFiles.remove(id);
                 if (o == null || part == null) return "ERR:not open";
                 o.close();
-                String fmt = "mp3";
-                try { if ("wav".equals(new JSONObject(metaJson).optString("fmt"))) fmt = "wav"; } catch (Exception e) { }
+                String fmt = "mp3"; int kbps = 32;
+                try { JSONObject mj = new JSONObject(metaJson); String x = mj.optString("fmt"); if ("wav".equals(x) || "m4a".equals(x)) fmt = x; kbps = mj.optInt("kbps", 32); } catch (Exception e) { }
+                if (fmt.equals("m4a")) {
+                    final File wavSrc = new File(getCacheDir(), "enc_" + id + ".wav");
+                    if (!part.renameTo(wavSrc)) throw new IOException("could not finish file");
+                    opState = "working"; opMsg = ""; opDone = 0; opTotal = wavSrc.length();
+                    final String fid = id, fmeta = metaJson; final int fk = kbps;
+                    new Thread(new Runnable() {
+                        public void run() {
+                            try {
+                                File outf = new File(podcasts, fid + ".m4a");
+                                encInfo = "";
+                                String used = encodeAac(wavSrc, outf, fk);
+                                encInfo = used + "|" + outf.length();
+                                wavSrc.delete();
+                                JSONObject mj = new JSONObject(fmeta); mj.put("codec", used);
+                                String mjs = mj.toString();
+                                FileOutputStream m = new FileOutputStream(new File(podcasts, fid + ".json"));
+                                try { m.write(mjs.getBytes("UTF-8")); } finally { m.close(); }
+                                Uri tr = treeOf("save");
+                                if (tr != null) copyToFolder(fid, "m4a", mjs, tr);
+                                else { opMsg = used; opState = "done"; }
+                            } catch (Exception e) { wavSrc.delete(); opMsg = String.valueOf(e.getMessage()); opState = "failed"; }
+                        }
+                    }).start();
+                    return "OK";
+                }
                 File mp3 = new File(podcasts, id + "." + fmt);
                 if (!part.renameTo(mp3)) throw new IOException("could not finish file");
                 FileOutputStream m = new FileOutputStream(new File(podcasts, id + ".json"));
@@ -604,10 +716,12 @@ public class MainActivity extends Activity {
             if (!ID.matcher(id).matches()) return "ERR:bad id";
             new File(podcasts, id + ".mp3").delete();
             new File(podcasts, id + ".wav").delete();
+            new File(podcasts, id + ".m4a").delete();
             new File(podcasts, id + ".json").delete();
             File pd = new File(getCacheDir(), "play");
             new File(pd, id + ".mp3").delete();
             new File(pd, id + ".wav").delete();
+            new File(pd, id + ".m4a").delete();
             Ref r = refs.remove(id);
             if (r != null) {
                 try {
@@ -624,7 +738,7 @@ public class MainActivity extends Activity {
                 if (!ID.matcher(id).matches()) return "ERR:bad id";
                 File f = audioOf(id);
                 if (f == null) return "ERR:episode file missing";
-                return "OK:" + copyToDownloads(f, name, f.getName().endsWith(".wav") ? "audio/wav" : "audio/mpeg");
+                return "OK:" + copyToDownloads(f, name, mimeOfExt(f.getName().substring(f.getName().lastIndexOf('.') + 1)));
             } catch (Exception e) { return err(e); }
         }
 
@@ -760,7 +874,36 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String opStatus() {
-            return "{\"state\":\"" + opState + "\",\"done\":" + opDone + ",\"total\":" + opTotal + ",\"msg\":" + JSONObject.quote(opMsg) + "}";
+            return "{\"state\":\"" + opState + "\",\"done\":" + opDone + ",\"total\":" + opTotal + ",\"msg\":" + JSONObject.quote(opMsg) + ",\"info\":" + JSONObject.quote(encInfo) + "}";
+        }
+
+        /** Test encode: JS uploads a WAV with libBegin/libAppend("aactest"), then calls this. Result is served at /lib/aactest.m4a. */
+        @JavascriptInterface
+        public synchronized String aacTest(final int kbps) {
+            try {
+                OutputStream o = open.remove("aactest");
+                File part = openFiles.remove("aactest");
+                if (o == null || part == null) return "ERR:not open";
+                o.close();
+                final File wavSrc = new File(getCacheDir(), "enc_aactest.wav");
+                wavSrc.delete();
+                if (!part.renameTo(wavSrc)) throw new IOException("could not finish file");
+                opState = "working"; opMsg = ""; opDone = 0; opTotal = wavSrc.length();
+                new Thread(new Runnable() {
+                    public void run() {
+                        try {
+                            File pd = new File(getCacheDir(), "play"); pd.mkdirs();
+                            File outf = new File(pd, "aactest.m4a"); outf.delete();
+                            encInfo = "";
+                            String used = encodeAac(wavSrc, outf, kbps);
+                            encInfo = used + "|" + outf.length();
+                            wavSrc.delete();
+                            opMsg = encInfo; opState = "done";
+                        } catch (Exception e) { wavSrc.delete(); opMsg = String.valueOf(e.getMessage()); opState = "failed"; }
+                    }
+                }).start();
+                return "OK";
+            } catch (Exception e) { return err(e); }
         }
 
         @JavascriptInterface

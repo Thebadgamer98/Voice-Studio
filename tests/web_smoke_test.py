@@ -13,7 +13,7 @@ MOCK="""
  window.__loc={save:null,play:null};
  const files={}, lib={}; window.__files=files; window.__lib=lib;
  window.Android={
-  libList(){return JSON.stringify(Object.values(lib).map(x=>x.meta).sort((a,b)=>b.created.localeCompare(a.created)))},
+  libList(){return JSON.stringify(Object.values(lib).filter(x=>x.meta).map(x=>x.meta).sort((a,b)=>b.created.localeCompare(a.created)))},
   libBegin(id){lib[id]={chunks:[],meta:null};return 'OK'},
   libAppend(id,c){lib[id].chunks.push(c);return 'OK'},
   libEnd(id,m){if(window.__loc.save){window.__op='working';this._p=0;}const mm=JSON.parse(m);let n=0;lib[id].chunks.forEach(c=>n+=atob(c).length);mm.size=n;lib[id].meta=mm;return 'OK'},
@@ -33,10 +33,11 @@ MOCK="""
   clearFolder(k){window.__loc[k]=null;return 'OK'},
   scanStart(){return 'OK'}, scanResult(){return JSON.stringify({state:'done',eps:window.__feps||[],msg:''})},
   libPrepare(id){window.__prep=id;this._p=0;window.__op='working';return 'OK'},
-  opStatus(){ if(window.__op==='working'){this._p=(this._p||0)+1; if(this._p>2)window.__op='done'} return JSON.stringify({state:window.__op||'idle',done:1,total:3,msg:''})},
+  opStatus(){ if(window.__op==='working'){this._p=(this._p||0)+1; if(this._p>2)window.__op='done'} return JSON.stringify({state:window.__op||'idle',done:1,total:3,msg:'',info:this._info||''})},
   scriptSave(n,x){(window.__scr=window.__scr||{})[n+(x.trim()[0]=='{'?'.json':'.txt')]=x;return 'OK'},
   scriptList(){return JSON.stringify(Object.keys(window.__scr||{}).map(f=>({file:f,size:1,mtime:1,where:'phone'})))},
   scriptRead(f){return 'OK:'+window.__scr[f]}, scriptDelete(f){delete window.__scr[f];return 'OK'},
+  aacTest(k){window.__aac=k;window.__op='working';this._p=0;this._info='HE-AAC '+k+' kbps|'+(k*125*30);return 'OK'},
   copyText(x){window.__copied=x;return 'OK'}, shareText(){window.__shared=1}
  };
 })();
@@ -83,6 +84,8 @@ def main():
     open("/tmp/bad.json","w").write('{"sections":[{"lines":[["X","hi"]]}]}'); pg.set_input_files("#file","/tmp/bad.json"); pg.wait_for_timeout(300); print("bad json:",pg.inner_text("#scriptmsg"))
     open("/tmp/s.json","w").write(json.dumps({"title":"JSON Ep","show":"Test Show","sections":[{"title":"a","lines":[["E","One."],["G","Two."],["G","Three."],["E","Four."],["G","Five."]]}]}))
     pg.set_input_files("#file","/tmp/s.json"); pg.wait_for_timeout(300); print("json upload:",pg.inner_text("#scriptmsg"))
+    pg.click("#abtest"); pg.wait_for_selector("#out audio", timeout=60000); pg.wait_for_timeout(500)
+    print("abtest rows:",pg.locator("#out audio").count(),"| aac kbps called:",pg.evaluate("window.__aac"),"|",pg.inner_text("#out").replace("\n"," / ")[:260])
     print("saved scripts:",pg.evaluate("Object.keys(window.__scr||{})"))
     pg.click("#scrbox summary"); pg.wait_for_timeout(500); print("library rows:",pg.locator(".scruse").count(),"| count label:",pg.inner_text("#scrcount"))
     pg.locator(".scruse").first.click(); pg.wait_for_timeout(200); print("load from library:",pg.inner_text("#scriptmsg"))
