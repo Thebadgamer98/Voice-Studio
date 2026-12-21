@@ -986,6 +986,29 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String clipText() {
+            final String[] out = new String[]{null};
+            final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        ClipData cd = cm.getPrimaryClip();
+                        StringBuilder sb = new StringBuilder();
+                        if (cd != null) for (int i = 0; i < cd.getItemCount(); i++) {
+                            CharSequence t = cd.getItemAt(i).coerceToText(MainActivity.this);
+                            if (t != null) sb.append(t);
+                        }
+                        out[0] = sb.toString();
+                    } catch (Throwable e) { out[0] = ""; }
+                    done.countDown();
+                }
+            });
+            try { done.await(3, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException e) { }
+            return out[0] == null ? "" : out[0];
+        }
+
+        @JavascriptInterface
         public String copyText(final String text) {
             runOnUiThread(new Runnable() {
                 public void run() {

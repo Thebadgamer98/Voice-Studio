@@ -68,7 +68,7 @@ function parseScript(raw, fname) {
   if (!raw) throw new Error('The script is empty.');
   const sc = { title: nameBase(fname) || 'Untitled episode', show: 'Voice Studio', sections: [] };
   if (raw[0] === '{' || raw[0] === '[') {
-    let obj; try { obj = JSON.parse(raw); } catch (e) { throw new Error('That looks like JSON but does not parse: ' + e.message); }
+    let obj; try { obj = JSON.parse(raw); } catch (e) { throw new Error('That looks like JSON but does not parse: ' + e.message + (/position (19\d{3}|20\d{3})\b/.test(e.message) ? ' The text seems to have been cut off near 20,000 characters. Tap "Paste from clipboard" instead, or use Upload script.' : '')); }
     if (Array.isArray(obj)) obj = { sections: [{ title: '', lines: obj }] };
     const secs = obj.sections || (obj.lines ? [{ title: '', lines: obj.lines }] : null);
     if (!Array.isArray(secs)) throw new Error('The JSON needs a "sections" list (each with "lines").');
@@ -129,6 +129,18 @@ $('file').onchange = async e => {
   e.target.value = '';
 };
 $('usepaste').onclick = () => useScriptText($('paste').value, 'pasted script');
+// Long scripts: the keyboard can cut a paste off (about 20,000 characters). Take the text straight from the paste event
+// or from the clipboard itself, which have no such limit.
+$('paste').addEventListener('paste', e => {
+  const t = e.clipboardData && e.clipboardData.getData('text');
+  if (t && t.length > 15000) { e.preventDefault(); $('paste').value = t; msg('scriptmsg', 'Pasted ' + t.length.toLocaleString() + ' characters. Tap "Use pasted script".', 'ok'); }
+});
+$('pasteclip').onclick = async () => {
+  let t = '';
+  try { if (A && A.clipText) t = String(A.clipText()); else if (navigator.clipboard && navigator.clipboard.readText) t = await navigator.clipboard.readText(); } catch (e) { }
+  if (!t) { msg('scriptmsg', 'The clipboard is empty. Copy the script first, then tap this.', 'err'); return; }
+  $('paste').value = t; useScriptText(t, 'pasted script');
+};
 $('resetscript').onclick = () => { ls('vs_script', null); ls('vs_scriptname', null); setScript(window.DEFAULT_SCRIPT, '', false); msg('scriptmsg', 'Back to the built-in Yard Gamble script.', 'ok'); };
 
 /* ---------- scripts library ---------- */

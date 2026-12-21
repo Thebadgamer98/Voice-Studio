@@ -64,3 +64,6 @@ Status: `[ ]` not started, `[~]` in progress, `[x]` done.
 - [ ] A-B repeat.
 - [ ] Opus output (smaller files).
 - [ ] Android Auto.
+
+## 1.9.1
+- [x] Long scripts: the paste box no longer cuts a paste off at about 20,000 characters. New "Paste from clipboard" button reads the clipboard directly, and the paste box takes the text from the paste event. A parse error near 20,000 characters now says the text was cut off and what to do.
