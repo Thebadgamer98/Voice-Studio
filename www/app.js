@@ -63,8 +63,10 @@ function normSpk(s) {
   return null;
 }
 const nameBase = n => (n || '').replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
+// A script copied from a chat often arrives inside a ```json fence: take what is inside it.
+function stripFence(t) { t = String(t).trim(); if (/^[{\[]/.test(t)) return t; const m = t.match(/```[a-zA-Z]*[ \t]*\r?\n([\s\S]*?)\r?\n?```/); return m ? m[1] : t; }
 function parseScript(raw, fname) {
-  raw = String(raw).replace(/^\uFEFF/, '').trim();
+  raw = stripFence(String(raw).replace(/^\uFEFF/, '')).trim();
   if (!raw) throw new Error('The script is empty.');
   const sc = { title: nameBase(fname) || 'Untitled episode', show: 'Voice Studio', sections: [] };
   if (raw[0] === '{' || raw[0] === '[') {
@@ -104,7 +106,8 @@ function parseScript(raw, fname) {
   if (!sc.sections.length) throw new Error('No lines found in that script.');
   return sc;
 }
-const allLines = () => { const L = []; S.script.sections.forEach((s, si) => s.lines.forEach(([spk, t], li) => L.push({ spk, t, first: li === 0, si, title: s.title || '' }))); return L; };
+const linesOf = sc => { const L = []; sc.sections.forEach((s, si) => s.lines.forEach(([spk, t], li) => L.push({ spk, t, first: li === 0, si, title: s.title || '' }))); return L; };
+const allLines = () => linesOf(S.script);
 function setScript(sc, name, persist) {
   S.script = sc; S.scriptName = name || '';
   if (persist !== false) { ls('vs_script', JSON.stringify(sc)); ls('vs_scriptname', name || ''); }
@@ -194,19 +197,24 @@ function splitText(t, max) {
   if (cur.trim()) out.push(cur.trim());
   return out;
 }
-async function synthChunk(text, voice) {
+// At most four requests to Google at a time, shared by every podcast being built.
+let apiBusy = 0; const apiQ = [];
+function apiAcquire() { return new Promise(res => { if (apiBusy < 4) { apiBusy++; res(); } else apiQ.push(res); }); }
+function apiRelease() { const n = apiQ.shift(); if (n) n(); else apiBusy--; }
+async function synthChunk(text, voice, rt) {
   if (!key()) throw new Error('Paste your Google API key in step 1 first.');
-  const ck = voice + '|' + rate().toFixed(2) + '|' + text; if (S.cache.has(ck)) return S.cache.get(ck);
+  if (rt == null) rt = rate();
+  const ck = voice + '|' + rt.toFixed(2) + '|' + text; if (S.cache.has(ck)) return S.cache.get(ck);
   let lastErr;
   for (let t = 1; t <= 4; t++) {
     try {
-      const ac = new AbortController(), to = setTimeout(() => ac.abort(), 30000); let r;
+      await apiAcquire(); const ac = new AbortController(), to = setTimeout(() => ac.abort(), 30000); let r;
       try {
         r = await fetch(API + '/text:synthesize?key=' + encodeURIComponent(key()), {
           signal: ac.signal, method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ input: { text }, voice: { languageCode: 'en-GB', name: voice }, audioConfig: { audioEncoding: 'LINEAR16', sampleRateHertz: 24000, speakingRate: rate() } })
+          body: JSON.stringify({ input: { text }, voice: { languageCode: 'en-GB', name: voice }, audioConfig: { audioEncoding: 'LINEAR16', sampleRateHertz: 24000, speakingRate: rt } })
         });
-      } finally { clearTimeout(to); }
+      } finally { clearTimeout(to); apiRelease(); }
       if (!r.ok) { const tx = await r.text(); const e = new Error('HTTP ' + r.status + ' - ' + tx.slice(0, 400)); e.status = r.status; throw e; }
       const j = await r.json(), pcm = pcmOf(b64ToBytes(j.audioContent)); S.cache.set(ck, pcm); return pcm;
     } catch (e) {
@@ -218,9 +226,9 @@ async function synthChunk(text, voice) {
   }
   throw lastErr;
 }
-async function synth(text, voice) {
+async function synth(text, voice, rt) {
   const parts = splitText(text, 4500), out = [];
-  for (const p of parts) out.push(await synthChunk(p, voice));
+  for (const p of parts) out.push(await synthChunk(p, voice, rt));
   return out.length === 1 ? out[0] : cat(out);
 }
 
@@ -311,9 +319,9 @@ setFmt(S.fmt);
 
 /* ---------- build ---------- */
 const BUILD_LABEL = 'Build the full podcast';
-function setBusy(b) { S.busy = b; $('build').disabled = b; $('prev').disabled = b; $('abtest').disabled = b; if (!b) $('build').textContent = BUILD_LABEL; if (A && A.keepAwake) A.keepAwake(b); }
+const awakeNeeded = () => !!S.busy || jobsPending() > 0;
+function setBusy(b) { S.busy = b; $('prev').disabled = b; $('abtest').disabled = b; if (A && A.keepAwake) A.keepAwake(awakeNeeded()); refreshBuild(); }
 function bar(p) { const b = $('bar'); b.hidden = false; b.firstElementChild.style.width = (p * 100).toFixed(1) + '%'; }
-function btn(t) { if (S.busy) $('build').textContent = t; }
 
 $('prev').onclick = async () => {
   if (S.busy) return; setBusy(true); msg('bmsg', 'Rendering preview...');
@@ -349,16 +357,93 @@ async function encodeMp3(pcm, onProg) {
   });
 }
 
-$('build').onclick = async () => {
-  if (S.busy) return;
-  if (!key()) { msg('bmsg', 'Paste your Google API key in step 1 first.', 'err'); window.scrollTo(0, 0); return; }
-  const L = allLines(), chars = L.reduce((n, l) => n + l.t.length, 0), voices = { E: short(S.assign.E), G: short(S.assign.G) };
-  setBusy(true); $('out').innerHTML = ''; S.last = null;
-  msg('bmsg', 'Rendering ' + L.length + ' lines (' + chars.toLocaleString() + ' characters)...'); bar(0);
+/* ---------- build queue: several podcasts at once ---------- */
+// Each tap of Build takes a snapshot (script, voices, speed, format) and joins the queue. Up to "Builds at once" run
+// together; the rest wait. Google requests are shared (max four at a time) so more jobs do not mean more load on the key.
+const JOBS = []; let jobN = 0, lastIdT = 0, nativeChain = Promise.resolve();
+const PAR = () => Math.max(1, Math.min(3, +ls('vs_par') || 2));
+const jobsRunning = () => JOBS.filter(j => j.state === 'running').length;
+const jobsWaiting = () => JOBS.filter(j => j.state === 'queued').length;
+const jobsPending = () => jobsRunning() + jobsWaiting();
+// The phone-side save / encode / folder copy uses one shared status, so that last step takes turns.
+function withNative(fn) { const r = nativeChain.then(fn); nativeChain = r.then(() => { }, () => { }); return r; }
+const FINISHED = ['done', 'error', 'cancelled'];
+
+function refreshBuild() {
+  const run = jobsRunning(), wait = jobsWaiting();
+  $('build').textContent = run + wait ? 'Add another to the queue (' + run + ' running' + (wait ? ', ' + wait + ' waiting' : '') + ')' : BUILD_LABEL;
+  const act = JOBS.filter(j => j.state === 'running');
+  if (act.length) bar(act.reduce((n, j) => n + j.p, 0) / act.length);
+  else if (!wait && JOBS.some(j => j.state === 'done')) bar(1);
+  $('jobclear').hidden = !JOBS.some(j => FINISHED.includes(j.state));
+  if (A && A.keepAwake) A.keepAwake(awakeNeeded());
+}
+function jobMsg(job, t, cls) {
+  const m = job.el.querySelector('.jm'); m.className = 'jm msg' + (cls ? ' ' + cls : ''); m.textContent = t;
+  if (cls || JOBS.length === 1) msg('bmsg', t, cls);          // the main message line follows a lone build, and any final result
+}
+function jobProg(job, p, label, text) {
+  job.p = p; job.el.querySelector('.jbar i').style.width = (p * 100).toFixed(1) + '%';
+  job.el.querySelector('.js').textContent = label;
+  if (text) jobMsg(job, text);
+  refreshBuild();
+}
+function jobButtons(job) {
+  const box = job.el.querySelector('.jb'); box.innerHTML = '';
+  const add = (t, f, cls) => { const w = document.createElement('div'); w.className = 'fit'; const b = document.createElement('button'); b.textContent = t; if (cls) b.className = cls; b.onclick = f; w.appendChild(b); box.appendChild(w); };
+  if (job.state === 'queued') add('Remove from queue', () => removeJob(job));
+  else if (job.state === 'running') add('Cancel', () => { job.cancel = true; jobMsg(job, 'Cancelling...'); });
+  else {
+    if (job.state !== 'done') add('Try again', () => { job.state = 'queued'; job.cancel = false; job.p = 0; job.el.querySelector('.jr').innerHTML = ''; jobProg(job, 0, 'Waiting', 'Waiting in the queue...'); jobButtons(job); pump(); }, 'primary');
+    add('Remove', () => removeJob(job));
+  }
+}
+function removeJob(job) {
+  job.cancel = true; const i = JOBS.indexOf(job); if (i >= 0) JOBS.splice(i, 1);
+  if (job.state === 'queued') job.state = 'cancelled';
+  job.el.remove(); refreshBuild(); pump();
+}
+function makeJobEl(job) {
+  const d = document.createElement('div'); d.className = 'job';
+  d.innerHTML = '<div class="jh"><b class="jt"></b><span class="js"></span></div><div class="jbar"><i></i></div><div class="jm msg"></div><div class="jr"></div><div class="jb row"></div>';
+  d.querySelector('.jt').textContent = job.sc.title;
+  return d;
+}
+
+function enqueue(sc, quiet) {
+  if (!key()) { msg('bmsg', 'Paste your Google API key in step 1 first.', 'err'); window.scrollTo(0, 0); return null; }
+  const L = linesOf(sc), asg = { E: S.assign.E, G: S.assign.G }, rt = rate();
+  const dup = JOBS.find(j => (j.state === 'queued' || j.state === 'running') && j.sc.title === sc.title && j.L.length === L.length && j.asg.E === asg.E && j.asg.G === asg.G && j.rt === rt && j.fmt === S.fmt);
+  if (dup) { msg('bmsg', '"' + sc.title + '" is already building or waiting in the queue.', 'err'); return null; }
+  const job = { n: ++jobN, sc, L, asg, rt, fmt: S.fmt, kbps: S.kbps, state: 'queued', p: 0, cancel: false, result: null };
+  job.el = makeJobEl(job); $('jobs').appendChild(job.el); JOBS.push(job);
+  const ahead = jobsRunning() >= PAR();
+  jobProg(job, 0, ahead ? 'Waiting' : 'Starting', ahead ? 'Waiting in the queue (' + jobsWaiting() + ' waiting)...' : 'Starting...');
+  jobButtons(job);
+  if (!quiet) msg('bmsg', ahead ? '"' + sc.title + '" is waiting in the queue.' : 'Started "' + sc.title + '".');
+  pump();
+  return job;
+}
+function pump() {
+  for (const j of JOBS.slice()) { if (jobsRunning() >= PAR()) break; if (j.state === 'queued') runJob(j); }
+  refreshBuild();
+}
+
+async function runJob(job) {
+  job.state = 'running'; jobButtons(job);
+  const L = job.L, chars = L.reduce((n, l) => n + l.t.length, 0), chk = () => { if (job.cancel) throw new Error('Cancelled'); };
   try {
-    const res = new Array(L.length); let done = 0, next = 0;
-    const worker = async () => { while (next < L.length) { const i = next++; res[i] = await synth(L[i].t, S.assign[L[i].spk]); done++; bar(done / L.length * .7); msg('bmsg', 'Rendered ' + done + ' of ' + L.length + ' lines...'); btn('Rendering ' + done + ' / ' + L.length); } };
-    await Promise.all([worker(), worker(), worker()]);
+    jobProg(job, 0, 'Rendering', 'Rendering ' + L.length + ' lines (' + chars.toLocaleString() + ' characters)...');
+    const res = new Array(L.length); let done = 0, next = 0, failed = false;
+    const worker = async () => {
+      while (next < L.length && !failed) {
+        chk(); const i = next++;
+        try { res[i] = await synth(L[i].t, job.asg[L[i].spk], job.rt); } catch (e) { failed = true; throw e; }
+        done++; jobProg(job, done / L.length * .7, 'Rendering ' + done + ' / ' + L.length, 'Rendered ' + done + ' of ' + L.length + ' lines...');
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    chk();
     const parts = [sil(.8)], spans = []; let prev = null, psi = null, at = parts[0].length;
     L.forEach((l, i) => {
       if (prev !== null) { const g = sil(l.si !== psi ? 0.9 : (prev === l.spk ? 0.28 : 0.42)); parts.push(g); at += g.length; }
@@ -369,65 +454,89 @@ $('build').onclick = async () => {
     const pcm = cat(parts), secs = pcm.length / 24000, mm = fmtDur(secs);
     res.length = 0; parts.length = 0;
     let audio;
-    if (S.fmt === 'mp3') {
-      msg('bmsg', 'Rendered ' + L.length + ' lines, ' + mm + ' long. Making the MP3...');
-      audio = await encodeMp3(pcm, f => { bar(.7 + f * .25); msg('bmsg', 'Making the MP3... ' + Math.round(f * 100) + '%'); btn('MP3 ' + Math.round(f * 100) + '%'); });
-    } else if (S.fmt === 'm4a') {
+    if (job.fmt === 'mp3') {
+      jobProg(job, .7, 'Making MP3', 'Rendered ' + L.length + ' lines, ' + mm + ' long. Making the MP3...');
+      audio = await encodeMp3(pcm, f => jobProg(job, .7 + f * .25, 'MP3 ' + Math.round(f * 100) + '%', 'Making the MP3... ' + Math.round(f * 100) + '%'));
+    } else if (job.fmt === 'm4a') {
       if (!(A && A.libBegin)) throw new Error('HE-AAC needs the Android app (it uses the phone\'s encoder). Pick MP3 or WAV here.');
       audio = wavBlob(pcm);
-    } else { msg('bmsg', 'Rendered ' + L.length + ' lines, ' + mm + ' long. Making the WAV...'); btn('Making WAV...'); await sleep(30); audio = wavBlob(pcm); }
-    S.last = { pcm, audio, fmt: S.fmt, title: S.script.title, show: S.script.show, secs };
+    } else { jobProg(job, .7, 'Making WAV', 'Rendered ' + L.length + ' lines, ' + mm + ' long. Making the WAV...'); await sleep(30); audio = wavBlob(pcm); }
+    chk();
+    const R = { pcm, audio, fmt: job.fmt, title: job.sc.title, show: job.sc.show, secs };
     let saved = '';
     if (A && A.libBegin) {
-      bar(.96); msg('bmsg', 'Saving to your Library...'); btn('Saving...');
-      const id = 'ep' + Date.now().toString(36);
-      const meta = { id, fname: safeName((S.script.show ? S.script.show + ' - ' : '') + S.script.title), title: S.script.title, show: S.script.show || '', secs: Math.round(secs), lines: L.length, caps, fmt: S.fmt, kbps: S.kbps, voices: voices.E + ' & ' + voices.G, rate: rate(), created: new Date().toISOString() };
-      const r = await pushToNative(() => { const x = A.libBegin(id); return String(x).startsWith('ERR') ? x : id; }, (t, c) => A.libAppend(t, c), t => A.libEnd(t, JSON.stringify(meta)), audio);
-      if (String(r).startsWith('ERR')) throw new Error(String(r).slice(4));
-      S.last.id = id; saved = ' Saved to your Library.';
-      if (S.fmt === 'm4a') {
-        msg('bmsg', 'Encoding HE-AAC on the phone...'); btn('Encoding HE-AAC...');
-        let fail = '';
-        try { await opWait(s => { const f = s.total ? s.done / s.total : 0; msg('bmsg', (LOC.save && f >= 1 ? 'Copying to your folder... ' : 'Encoding HE-AAC... ') + Math.round(f * 100) + '%'); btn('HE-AAC ' + Math.round(f * 100) + '%'); }); }
-        catch (e) { fail = String(e.message || e); }
-        let ei = ''; try { ei = JSON.parse(A.opStatus()).info || ''; } catch (e) { }
-        if (!ei) throw new Error('HE-AAC encoding failed: ' + (fail || 'no result') + '\nTry MP3, or the test button to check this phone\'s encoder.');
-        S.last.codec = ei.split('|')[0]; S.last.encBytes = +ei.split('|')[1] || 0;
-        saved = fail ? ' Folder copy failed (' + fail + '); kept on the phone instead.' : (LOC.save ? ' Saved to folder: ' + LOC.save.label + '.' : ' Saved to your Library.');
-      } else
-      if (LOC.save) { msg('bmsg', 'Copying to your folder: ' + LOC.save.label + '...'); btn('Copying to folder...'); try { await opWait(s => msg('bmsg', 'Copying to your folder... ' + (s.total ? Math.round(s.done / s.total * 100) + '%' : ''))); saved = ' Saved to folder: ' + LOC.save.label + '.'; } catch (e) { saved = ' Folder copy failed (' + (e.message || e) + '); kept on the phone instead.'; } }
+      jobProg(job, .94, 'Waiting to save', 'Saving to your Library...');
+      saved = await withNative(async () => {
+        chk();
+        let sv = '';
+        jobProg(job, .96, 'Saving', 'Saving to your Library...');
+        let t = Date.now(); if (t <= lastIdT) t = lastIdT + 1; lastIdT = t;
+        const id = 'ep' + t.toString(36), voices = { E: short(job.asg.E), G: short(job.asg.G) };
+        const meta = { id, fname: safeName((job.sc.show ? job.sc.show + ' - ' : '') + job.sc.title), title: job.sc.title, show: job.sc.show || '', secs: Math.round(secs), lines: L.length, caps, fmt: job.fmt, kbps: job.kbps, voices: voices.E + ' & ' + voices.G, rate: job.rt, created: new Date().toISOString() };
+        const r = await pushToNative(() => { const x = A.libBegin(id); return String(x).startsWith('ERR') ? x : id; }, (tk, c) => A.libAppend(tk, c), tk => A.libEnd(tk, JSON.stringify(meta)), audio);
+        if (String(r).startsWith('ERR')) throw new Error(String(r).slice(4));
+        R.id = id; sv = ' Saved to your Library.';
+        if (job.fmt === 'm4a') {
+          jobProg(job, .96, 'HE-AAC', 'Encoding HE-AAC on the phone...');
+          let fail = '';
+          try { await opWait(s => { const f = s.total ? s.done / s.total : 0; jobProg(job, .96 + f * .03, 'HE-AAC ' + Math.round(f * 100) + '%', (LOC.save && f >= 1 ? 'Copying to your folder... ' : 'Encoding HE-AAC... ') + Math.round(f * 100) + '%'); }); }
+          catch (e) { fail = String(e.message || e); }
+          let ei = ''; try { ei = JSON.parse(A.opStatus()).info || ''; } catch (e) { }
+          if (!ei) throw new Error('HE-AAC encoding failed: ' + (fail || 'no result') + '\nTry MP3, or the test button to check this phone\'s encoder.');
+          R.codec = ei.split('|')[0]; R.encBytes = +ei.split('|')[1] || 0;
+          sv = fail ? ' Folder copy failed (' + fail + '); kept on the phone instead.' : (LOC.save ? ' Saved to folder: ' + LOC.save.label + '.' : ' Saved to your Library.');
+        } else if (LOC.save) {
+          jobProg(job, .97, 'Copying', 'Copying to your folder: ' + LOC.save.label + '...');
+          try { await opWait(s => jobMsg(job, 'Copying to your folder... ' + (s.total ? Math.round(s.done / s.total * 100) + '%' : ''))); sv = ' Saved to folder: ' + LOC.save.label + '.'; }
+          catch (e) { sv = ' Folder copy failed (' + (e.message || e) + '); kept on the phone instead.'; }
+        }
+        return sv;
+      });
     }
-    bar(1); showResult(mm, saved);
-  } catch (e) { msg('bmsg', String(e.message || e) + '\nLines already rendered are kept, so tapping Build again carries on.', 'err'); }
-  setBusy(false);
-};
-
-function showResult(mm, saved) {
-  const L = S.last;
-  if (L.fmt === 'm4a') {
-    msg('bmsg', 'Done: ' + mm + ' long, ' + fmtMB(L.encBytes) + ' ' + (L.codec || 'HE-AAC') + '.' + (saved || ''), 'ok');
-    $('out').innerHTML = '<div class="row" style="margin-top:10px"><div class="fit"><button class="primary" id="golib">Open Library to play or save it</button></div></div>';
-    $('golib').onclick = () => showPage('lib'); return;
+    R.saved = saved; job.result = R; job.state = 'done';
+    JOBS.forEach(o => { if (o !== job && o.result) o.result.pcm = null; });   // keep the big raw audio for the newest only
+    S.last = R;
+    jobProg(job, 1, 'Done'); jobButtons(job); showResult(job, mm, saved);
+  } catch (e) {
+    job.state = job.cancel ? 'cancelled' : 'error';
+    const t = job.cancel ? 'Cancelled.' : String(e.message || e) + '\nLines already rendered are kept, so "Try again" carries on.';
+    job.el.querySelector('.js').textContent = job.cancel ? 'Cancelled' : 'Failed'; jobMsg(job, t, job.cancel ? '' : 'err'); jobButtons(job);
   }
-  const url = URL.createObjectURL(L.audio), other = L.fmt === 'mp3' ? 'wav' : 'mp3';
-  msg('bmsg', 'Done: ' + mm + ' long, ' + fmtMB(L.audio.size) + ' ' + L.fmt.toUpperCase() + '.' + (saved || ''), 'ok');
-  $('out').innerHTML = '<audio controls src="' + url + '"></audio><div class="row" style="margin-top:10px">'
-    + '<div class="fit"><button class="primary" id="dlmain">Save ' + L.fmt.toUpperCase() + ' to Downloads</button></div>'
-    + '<div class="fit"><button id="dlalt">Save ' + other.toUpperCase() + ' to Downloads</button></div>'
-    + (A ? '<div class="fit"><button id="golib">Open Library</button></div>' : '') + '</div><div class="msg" id="dlmsg"></div>';
-  const base = safeName(L.show + ' - ' + L.title), mime = { mp3: 'audio/mpeg', wav: 'audio/wav' };
-  $('dlmain').onclick = () => exportBlob(L.audio, base + '.' + L.fmt, mime[L.fmt], 'dlmsg');
-  $('dlalt').onclick = async () => {
-    $('dlalt').disabled = true; msg('dlmsg', 'Making the ' + other.toUpperCase() + '...'); await sleep(30);
-    try {
-      if (!L.alt) L.alt = other === 'wav' ? wavBlob(L.pcm) : await encodeMp3(L.pcm, f => msg('dlmsg', 'Making the MP3... ' + Math.round(f * 100) + '%'));
-      await exportBlob(L.alt, base + '.' + other, mime[other], 'dlmsg');
-    } catch (e) { msg('dlmsg', String(e.message || e), 'err'); }
-    $('dlalt').disabled = false;
-  };
-  if ($('golib')) $('golib').onclick = () => showPage('lib');
+  refreshBuild(); pump();
 }
 
+$('build').onclick = () => { if (S.script) enqueue(S.script); };
+$('jobclear').onclick = () => { JOBS.filter(j => FINISHED.includes(j.state)).forEach(removeJob); };
+
+function showResult(job, mm, saved) {
+  const R = job.result, box = job.el.querySelector('.jr'); box.innerHTML = '';
+  const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt) e.textContent = txt; return e; };
+  const row = mk('div', 'row'); row.style.marginTop = '10px';
+  const add = (txt, f, cls, id) => { const w = mk('div', 'fit'), b = mk('button', cls, txt); if (id) b.className = (cls ? cls + ' ' : '') + id; b.onclick = f; w.appendChild(b); row.appendChild(w); return b; };
+  if (R.fmt === 'm4a') {
+    jobMsg(job, 'Done: ' + mm + ' long, ' + fmtMB(R.encBytes) + ' ' + (R.codec || 'HE-AAC') + '.' + (saved || ''), 'ok');
+    add('Open Library to play or save it', () => showPage('lib'), 'primary', 'golib'); box.appendChild(row); return;
+  }
+  const url = URL.createObjectURL(R.audio), other = R.fmt === 'mp3' ? 'wav' : 'mp3';
+  jobMsg(job, 'Done: ' + mm + ' long, ' + fmtMB(R.audio.size) + ' ' + R.fmt.toUpperCase() + '.' + (saved || ''), 'ok');
+  const au = mk('audio'); au.controls = true; au.src = url; box.appendChild(au);
+  const dl = mk('div', 'msg'); dl.id = 'dlmsg' + job.n;
+  const base = safeName(R.show + ' - ' + R.title), mime = { mp3: 'audio/mpeg', wav: 'audio/wav' };
+  add('Save ' + R.fmt.toUpperCase() + ' to Downloads', () => exportBlob(R.audio, base + '.' + R.fmt, mime[R.fmt], dl.id), 'primary', 'dlmain');
+  if (R.pcm) {
+    const alt = add('Save ' + other.toUpperCase() + ' to Downloads', async () => {
+      if (!R.pcm && !R.alt) { msg(dl.id, 'Open the Library to save this episode in another format. The raw audio was released to save memory.', 'err'); return; }
+      alt.disabled = true; msg(dl.id, 'Making the ' + other.toUpperCase() + '...'); await sleep(30);
+      try {
+        if (!R.alt) R.alt = other === 'wav' ? wavBlob(R.pcm) : await encodeMp3(R.pcm, f => msg(dl.id, 'Making the MP3... ' + Math.round(f * 100) + '%'));
+        await exportBlob(R.alt, base + '.' + other, mime[other], dl.id);
+      } catch (e) { msg(dl.id, String(e.message || e), 'err'); }
+      alt.disabled = false;
+    }, '', 'dlalt');
+  }
+  if (A) add('Open Library', () => showPage('lib'), '', 'golib');
+  box.appendChild(row); box.appendChild(dl);
+}
 
 /* ---------- codec test: MP3 vs HE-AAC ---------- */
 $('abtest').onclick = async () => {
@@ -539,7 +648,7 @@ let curPage = 'studio';
 function showPage(p) {
   curPage = p;
   PAGES.forEach(x => { $('pg-' + x).hidden = x !== p; });
-  $('buildrow').hidden = p !== 'studio'; if (p !== 'studio' && !S.busy) $('bar').hidden = true;
+  $('buildrow').hidden = p !== 'studio'; if (p !== 'studio' && !S.busy && !jobsPending()) $('bar').hidden = true;
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.pg === p));
   $('ttl').textContent = { studio: 'Voice Studio', lib: 'Library', settings: 'Settings', prompt: 'Script prompt' }[p];
   $('menu').hidden = true;
@@ -680,3 +789,42 @@ if (A) setTimeout(() => { const d = new Date().toISOString().slice(0, 10); if (l
 if (A && A.locations) readLocs();
 render();
 if (key()) msg('keymsg', 'Key saved on this phone. Tap "Save & test key" to check it.');
+
+
+/* ---------- scripts shared to the app (share sheet / Open with) ---------- */
+let SHARED = [];
+function renderShare(ok, bad) {
+  const card = $('sharecard'), list = $('sharelist'); list.innerHTML = '';
+  ok.forEach(o => {
+    const L = linesOf(o.sc), chars = L.reduce((n, l) => n + l.t.length, 0), mins = Math.max(1, Math.round(chars / 15 / rate() / 60));
+    const d = document.createElement('div'); d.className = 'sum'; d.innerHTML = '<b>' + esc(o.sc.title) + '</b> \u00B7 ' + L.length + ' lines, about ' + mins + ' min'; list.appendChild(d);
+  });
+  bad.forEach(t => { const d = document.createElement('div'); d.className = 'msg err'; d.textContent = t; list.appendChild(d); });
+  $('shareq').hidden = !ok.length; $('shareq').textContent = ok.length > 1 ? 'Build all ' + ok.length + ' (queue them)' : 'Build it now';
+  $('sharehint').textContent = ok.length ? (ok.length > 1 ? 'All are saved to your script library. The first one is loaded in step 2.' : 'Saved to your script library and loaded in step 2.') : '';
+  card.hidden = false;
+}
+function checkShared() {
+  if (!(A && A.takeShared)) return;
+  let items = []; try { items = JSON.parse(A.takeShared()); } catch (e) { }
+  if (!items.length) return;
+  const ok = [], bad = [];
+  items.forEach(it => {
+    try { const raw = stripFence(it.text); const sc = parseScript(raw, it.name); ok.push({ sc, raw, name: it.name }); }
+    catch (e) { bad.push((it.name || 'Shared text') + ': ' + (e.message || e)); }
+  });
+  showPage('studio');
+  ok.forEach(o => saveToScriptLibrary(o.sc, o.raw));
+  if (ok.length) setScript(ok[0].sc, ok[0].name || 'shared script');
+  SHARED = ok; renderShare(ok, bad); window.scrollTo(0, 0);
+}
+$('shareok').onclick = () => { $('sharecard').hidden = true; SHARED = []; };
+$('shareq').onclick = () => {
+  let n = 0; SHARED.forEach(o => { if (enqueue(o.sc, true)) n++; });
+  if (n) msg('bmsg', n + ' podcast' + (n > 1 ? 's' : '') + ' added to the queue.'); $('sharecard').hidden = true; SHARED = [];
+};
+window.vsShared = checkShared;
+checkShared();
+
+/* ---------- settings: builds at once ---------- */
+$('par').value = String(PAR()); $('par').onchange = () => { ls('vs_par', $('par').value); pump(); };

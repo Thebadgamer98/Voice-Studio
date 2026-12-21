@@ -8,6 +8,7 @@ import android.content.ContentValues;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.content.Intent;
 import android.app.PendingIntent;
 import android.content.pm.PackageInstaller;
@@ -202,6 +203,80 @@ public class MainActivity extends Activity {
         });
         if (b == null) web.loadUrl("https://" + HOST + "/index.html");
         else web.restoreState(b);
+        if (b == null) handleShare(getIntent());
+    }
+
+    // ---- scripts shared to the app (Share sheet, or "Open with") ----
+    private final ArrayList<String[]> shared = new ArrayList<String[]>();
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        handleShare(i);
+    }
+
+    private String uriName(Uri u) {
+        String n = null;
+        try {
+            Cursor c = getContentResolver().query(u, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (c != null) { try { if (c.moveToFirst()) n = c.getString(0); } finally { c.close(); } }
+        } catch (Throwable e) { }
+        if (n == null || n.length() == 0) { n = u.getLastPathSegment(); if (n == null) n = "Shared script"; }
+        return n;
+    }
+
+    private String readUri(Uri u) throws IOException {
+        InputStream in = getContentResolver().openInputStream(u);
+        if (in == null) throw new IOException("cannot open");
+        try {
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[65536]; int n, tot = 0;
+            while ((n = in.read(buf)) > 0) { bo.write(buf, 0, n); tot += n; if (tot > 8 * 1024 * 1024) break; }
+            return new String(bo.toByteArray(), "UTF-8");
+        } finally { try { in.close(); } catch (Exception e) { } }
+    }
+
+    private void handleShare(Intent i) {
+        if (i == null) return;
+        String a = i.getAction();
+        if (!Intent.ACTION_SEND.equals(a) && !Intent.ACTION_SEND_MULTIPLE.equals(a) && !Intent.ACTION_VIEW.equals(a)) return;
+        ArrayList<Uri> uris = new ArrayList<Uri>();
+        try {
+            if (Intent.ACTION_VIEW.equals(a)) { if (i.getData() != null) uris.add(i.getData()); }
+            else if (Intent.ACTION_SEND_MULTIPLE.equals(a)) {
+                ArrayList<Uri> l = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                if (l != null) uris.addAll(l);
+            } else {
+                Uri u = (Uri) i.getParcelableExtra(Intent.EXTRA_STREAM);
+                if (u != null) uris.add(u);
+            }
+            if (uris.isEmpty() && i.getClipData() != null) {
+                ClipData cd = i.getClipData();
+                for (int k = 0; k < cd.getItemCount(); k++) if (cd.getItemAt(k).getUri() != null) uris.add(cd.getItemAt(k).getUri());
+            }
+        } catch (Throwable e) { }
+        int added = 0;
+        for (Uri u : uris) {
+            try {
+                String t = readUri(u);
+                synchronized (shared) { shared.add(new String[]{uriName(u), t}); }
+                added++;
+            } catch (Throwable e) {
+                Toast.makeText(this, "Could not read the shared file: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        }
+        if (uris.isEmpty()) {
+            String t = i.getStringExtra(Intent.EXTRA_TEXT);
+            if (t != null && t.trim().length() > 0) {
+                String nm = i.getStringExtra(Intent.EXTRA_SUBJECT);
+                if (nm == null) nm = i.getStringExtra(Intent.EXTRA_TITLE);
+                synchronized (shared) { shared.add(new String[]{nm == null ? "Shared script" : nm, t}); }
+                added++;
+            }
+        }
+        setIntent(new Intent(this, MainActivity.class));   // handled: do not process it again on a restart
+        if (added > 0 && web != null) web.evaluateJavascript("window.vsShared&&window.vsShared()", null);
     }
 
     @Override
@@ -983,6 +1058,18 @@ public class MainActivity extends Activity {
                 if (tree != null) { try { Uri sd = childDir(tree, "Scripts", false); if (sd != null) { Uri d = findChild(tree, sd, fn); if (d != null) DocumentsContract.deleteDocument(getContentResolver(), d); } } catch (Exception e) { } }
                 return "OK";
             } catch (Exception e) { return err(e); }
+        }
+
+        @JavascriptInterface
+        public String takeShared() {
+            JSONArray arr = new JSONArray();
+            synchronized (shared) {
+                for (String[] s : shared) {
+                    try { JSONObject o = new JSONObject(); o.put("name", s[0]); o.put("text", s[1]); arr.put(o); } catch (Exception e) { }
+                }
+                shared.clear();
+            }
+            return arr.toString();
         }
 
         @JavascriptInterface

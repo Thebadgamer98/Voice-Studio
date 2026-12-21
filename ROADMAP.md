@@ -67,3 +67,8 @@ Status: `[ ]` not started, `[~]` in progress, `[x]` done.
 
 ## 1.9.1
 - [x] Long scripts: the paste box no longer cuts a paste off at about 20,000 characters. New "Paste from clipboard" button reads the clipboard directly, and the paste box takes the text from the paste event. A parse error near 20,000 characters now says the text was cut off and what to do.
+
+## 1.10
+- [x] **Share to Voice Studio.** Share a `.json` / `.txt` script (or plain text, even inside a ```json fence) from any app, or use "Open with", and Voice Studio opens with it loaded and saved to your script library. Share several files at once and choose "Build all" to queue them.
+- [x] **Build queue.** Tap Build again while a podcast is building and it joins the queue; each one keeps its own script, voices, speed and format. Settings > Building sets how many run at once (1-3, default 2). Each has its own progress, Cancel / Remove / Try again. Requests to Google are shared (4 at a time) so extra builds do not hammer the key.
+- Notes: the queue lives in the open app (closing the app stops builds; lines already rendered are kept, so Try again is quick). Saving to the Library and any HE-AAC / folder copy take turns.

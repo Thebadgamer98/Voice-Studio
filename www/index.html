@@ -31,6 +31,13 @@
     <div class="msg" id="keymsg">Saved on this phone only. You paste it once.</div>
   </div>
 
+  <div class="card" id="sharecard" hidden>
+    <h2>Shared to Voice Studio</h2>
+    <div id="sharelist"></div>
+    <div class="msg" id="sharehint"></div>
+    <div class="row" style="margin-top:10px"><div class="fit"><button class="primary" id="shareq">Build it now</button></div><div class="fit"><button id="shareok">Just load it</button></div></div>
+  </div>
+
   <div class="card">
     <h2><span class="step">2</span>Script</h2>
     <div class="sum" id="scriptsum"></div>
@@ -83,6 +90,8 @@
     <div class="row" style="margin-top:8px"><div class="fit"><label>HE-AAC bitrate</label><select class="kbps"><option value="24">24 kbps (smallest)</option><option value="32">32 kbps (recommended)</option><option value="48">48 kbps (safest)</option></select></div><div class="fit"><button id="abtest">Test: MP3 vs HE-AAC</button></div></div>
     <div class="msg" id="bmsg">Use the green button at the bottom of the screen to build.</div>
     <div id="out"></div>
+    <div id="jobs"></div>
+    <div class="row" style="margin-top:8px"><div class="fit"><button id="jobclear" hidden>Clear finished</button></div></div>
   </div>
 
 </div>
@@ -143,6 +152,10 @@
   <div class="card"><h2>Output format</h2>
     <div class="seg fmtseg"><button data-fmt="mp3">MP3 (small)</button><button data-fmt="wav">WAV (large)</button><button data-fmt="m4a">HE-AAC (tiny)</button></div>
     <p class="sub" style="margin:8px 0 0">Used for new builds. The Studio tab has the same switch.</p></div>
+  <div class="card"><h2>Building</h2>
+    <label for="par">Podcasts built at once</label>
+    <select id="par"><option value="1">1 (one after another)</option><option value="2">2</option><option value="3">3</option></select>
+    <p class="sub" style="margin:8px 0 0">Tap Build again while one is running to add another to the queue. Extra ones wait their turn. Requests to Google are shared, so more at once does not use more of your quota per second.</p></div>
   <div class="card" id="listencard"><h2>Listening &amp; captions</h2>
     <div id="hpbox">
       <label>Headphones: double-tap (or the Next button)</label>

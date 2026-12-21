@@ -303,7 +303,7 @@ function openTranscript() {
 function closeTranscript() {
   if ($('tview').hidden) return;
   $('tview').hidden = true;
-  if (A && A.keepAwake) A.keepAwake(!!S.busy);
+  if (A && A.keepAwake) A.keepAwake(awakeNeeded());
 }
 function plBack() { if (!$('tview').hidden) { closeTranscript(); return true; } return false; }
 $('ptrans').onclick = openTranscript;

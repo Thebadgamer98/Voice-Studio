@@ -183,4 +183,4 @@ def main():
     pg.wait_for_timeout(2500)
     print("ERRORS:", errs); b.close()
   print("\nFAILED: %s" % fails if fails else "\nALL PASSED"); sys.exit(1 if fails else 0)
-main()
+if __name__ == "__main__": main()
