@@ -30,3 +30,6 @@ Status: `[ ]` not started, `[~]` in progress, `[x]` done.
 
 ## 1.7
 - [x] Update banner (with the Download & install button) now shows on every page, including Settings. Before, "Update available" appeared in Settings but the button was hidden on the Studio tab.
+
+## 1.8
+- [x] Fix: the updater rejected GitHub's download URL because the repo is spelled "Voice-Studio" there but the app compared against "voice-studio" ("Update URL is not from the Voice Studio GitHub releases"). The check is now case-insensitive. Apps older than 1.8 cannot self-update past this and must install 1.8 once by hand.

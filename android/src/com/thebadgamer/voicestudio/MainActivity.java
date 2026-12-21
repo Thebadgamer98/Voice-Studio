@@ -990,7 +990,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String updateDownload(final String url) {
-            if (url == null || !url.startsWith("https://github.com/Thebadgamer98/voice-studio/releases/download/"))
+            if (url == null || !url.toLowerCase(java.util.Locale.US).startsWith("https://github.com/thebadgamer98/voice-studio/releases/download/"))
                 return "ERR:Update URL is not from the Voice Studio GitHub releases.";
             if ("downloading".equals(upState)) return "OK";
             upState = "downloading"; upMsg = ""; upDone = 0; upTotal = 0;
