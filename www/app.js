@@ -653,7 +653,7 @@ async function checkUpdate(manual) {
   if (manual) msg('updmsg', 'Checking GitHub...');
   try {
     const rel = await latestRelease();
-    if (!rel) { if (manual) msg('updmsg', 'No release has been published on GitHub yet.'); return; }
+    if (!rel) { if (manual) msg('updmsg', 'GitHub says there is no release to download. Either none is published yet, or the Voice-Studio repo is still private (the app can only see public repos).', 'err'); return; }
     if (VER && !newer(rel.tag, VER.name)) { if (manual) msg('updmsg', 'You are up to date (v' + VER.name + ').', 'ok'); return; }
     if (!rel.url) { if (manual) msg('updmsg', 'Release ' + rel.tag + ' has no APK attached.', 'err'); return; }
     showUpdate(rel);
