@@ -18,7 +18,7 @@ Status: `[ ]` not started, `[~]` in progress, `[x]` done.
 
 - The API key is never stored in the repo or APK; it lives in the app on the phone.
 - The signing keystore is kept off GitHub. Releases are built locally and attached by hand (or by a CI secret later).
-- Background audio with the screen off is not guaranteed yet (would need a media foreground service); revisit after item 7.
+- Background audio with the screen off: done in 1.9 (native player service, see below).
 
 ## 1.4
 - [x] Episode files in the save folder are named "Show - Title" (was the internal ID); the info file next to it has the same name. Duplicates get " (2)". Older ID-named episodes still show up.
@@ -33,3 +33,34 @@ Status: `[ ]` not started, `[~]` in progress, `[x]` done.
 
 ## 1.8
 - [x] Fix: the updater rejected GitHub's download URL because the repo is spelled "Voice-Studio" there but the app compared against "voice-studio" ("Update URL is not from the Voice Studio GitHub releases"). The check is now case-insensitive. Apps older than 1.8 cannot self-update past this and must install 1.8 once by hand.
+
+## 1.9 - Listening, lock screen and captions (shipped, needs real-phone proof)
+- [x] **Native player service.** Library episodes play in an Android media service, not the web page, so audio keeps going with the screen off and the app closed.
+- [x] **Lock-screen / notification card** with title, show, progress, play/pause, back 15 s and forward 30 s.
+- [x] **Headphone buttons.** One press = play/pause. Double press (or the Next key) = play/pause by default. Triple press (or the Previous key) = back 15 s by default. Each is changeable in Settings > Listening & captions (play/pause, +30 s, -15 s, next section, previous section, nothing).
+- [x] **Listening controls:** section skip, sentence skip, -15 / +30 buttons, seek bar, speed presets 0.75x-2.5x plus fine 0.05 steps, sleep timer (minutes or end of section, with fade), rewind a few seconds when resuming after a pause, remembers position per episode, pauses on unplugging headphones, ducks for other audio.
+- [x] **Captions** (all new episodes): sentence-level, timed exactly from the audio, shown under the player with speaker name and the next sentence; on/off and text size.
+- [x] **Transcript view:** whole script by section, current line follows playback, tap any line to jump, keep-screen-on option, save as .srt or .txt, share as text.
+- [x] **Older episodes:** "Make captions" builds approximate captions from the saved script of the same title.
+
+### Next up: captions
+- [ ] Exact timing for older episodes (detect pauses between lines in the audio).
+- [ ] Word-by-word highlighting.
+- [ ] Captions on the lock-screen card.
+- [ ] Search the transcript, and bookmarks / highlights.
+
+### Next up: visuals
+- [ ] Cover art per episode (shown on the lock screen and in the Library).
+- [ ] Pictures / maps per section, changing with the audio.
+- [ ] Waveform seek bar with section marks.
+- [ ] Speaker avatars.
+- [ ] Export an episode as a captioned video.
+
+### Next up: audio
+- [ ] Queue and auto-play of the next episode.
+- [ ] Configurable skip lengths.
+- [ ] Loudness normalisation and optional voice boost.
+- [ ] Skip silence.
+- [ ] A-B repeat.
+- [ ] Opus output (smaller files).
+- [ ] Android Auto.

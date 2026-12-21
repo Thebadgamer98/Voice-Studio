@@ -104,7 +104,7 @@ function parseScript(raw, fname) {
   if (!sc.sections.length) throw new Error('No lines found in that script.');
   return sc;
 }
-const allLines = () => { const L = []; S.script.sections.forEach((s, si) => s.lines.forEach(([spk, t], li) => L.push({ spk, t, first: li === 0, si }))); return L; };
+const allLines = () => { const L = []; S.script.sections.forEach((s, si) => s.lines.forEach(([spk, t], li) => L.push({ spk, t, first: li === 0, si, title: s.title || '' }))); return L; };
 function setScript(sc, name, persist) {
   S.script = sc; S.scriptName = name || '';
   if (persist !== false) { ls('vs_script', JSON.stringify(sc)); ls('vs_scriptname', name || ''); }
@@ -347,9 +347,13 @@ $('build').onclick = async () => {
     const res = new Array(L.length); let done = 0, next = 0;
     const worker = async () => { while (next < L.length) { const i = next++; res[i] = await synth(L[i].t, S.assign[L[i].spk]); done++; bar(done / L.length * .7); msg('bmsg', 'Rendered ' + done + ' of ' + L.length + ' lines...'); btn('Rendering ' + done + ' / ' + L.length); } };
     await Promise.all([worker(), worker(), worker()]);
-    const parts = [sil(.8)]; let prev = null, psi = null;
-    L.forEach((l, i) => { if (prev !== null) parts.push(sil(l.si !== psi ? 0.9 : (prev === l.spk ? 0.28 : 0.42))); parts.push(res[i]); prev = l.spk; psi = l.si; });
+    const parts = [sil(.8)], spans = []; let prev = null, psi = null, at = parts[0].length;
+    L.forEach((l, i) => {
+      if (prev !== null) { const g = sil(l.si !== psi ? 0.9 : (prev === l.spk ? 0.28 : 0.42)); parts.push(g); at += g.length; }
+      spans.push([at / 24000, (at + res[i].length) / 24000]); parts.push(res[i]); at += res[i].length; prev = l.spk; psi = l.si;
+    });
     parts.push(sil(1.5));
+    const caps = CAP.make(L, spans);                      // exact: every line's audio length is known here
     const pcm = cat(parts), secs = pcm.length / 24000, mm = fmtDur(secs);
     res.length = 0; parts.length = 0;
     let audio;
@@ -365,7 +369,7 @@ $('build').onclick = async () => {
     if (A && A.libBegin) {
       bar(.96); msg('bmsg', 'Saving to your Library...'); btn('Saving...');
       const id = 'ep' + Date.now().toString(36);
-      const meta = { id, fname: safeName((S.script.show ? S.script.show + ' - ' : '') + S.script.title), title: S.script.title, show: S.script.show || '', secs: Math.round(secs), lines: L.length, fmt: S.fmt, kbps: S.kbps, voices: voices.E + ' & ' + voices.G, rate: rate(), created: new Date().toISOString() };
+      const meta = { id, fname: safeName((S.script.show ? S.script.show + ' - ' : '') + S.script.title), title: S.script.title, show: S.script.show || '', secs: Math.round(secs), lines: L.length, caps, fmt: S.fmt, kbps: S.kbps, voices: voices.E + ' & ' + voices.G, rate: rate(), created: new Date().toISOString() };
       const r = await pushToNative(() => { const x = A.libBegin(id); return String(x).startsWith('ERR') ? x : id; }, (t, c) => A.libAppend(t, c), t => A.libEnd(t, JSON.stringify(meta)), audio);
       if (String(r).startsWith('ERR')) throw new Error(String(r).slice(4));
       S.last.id = id; saved = ' Saved to your Library.';
@@ -442,17 +446,7 @@ $('abtest').onclick = async () => {
 };
 
 /* ---------- library ---------- */
-const lp = $('lp'); let nowId = null, lastSave = 0;
-const SPEEDS = [1, 1.25, 1.5, 1.75, 2];
-(function () { const w = $('speeds'); w.style.display = 'flex'; w.style.gap = '6px';
-  SPEEDS.forEach(s => { const b = document.createElement('button'); b.textContent = s + 'x'; b.dataset.s = s; b.onclick = () => setSpeed(s); w.appendChild(b); });
-  setSpeed(+ls('vs_speed') || 1); })();
-function setSpeed(s) { ls('vs_speed', s); lp.defaultPlaybackRate = s; lp.playbackRate = s; document.querySelectorAll('#speeds button').forEach(b => b.classList.toggle('on', +b.dataset.s === s)); }
-$('back15').onclick = () => { lp.currentTime = Math.max(0, lp.currentTime - 15); };
-$('fwd30').onclick = () => { lp.currentTime = Math.min(lp.duration || 1e9, lp.currentTime + 30); };
-lp.addEventListener('timeupdate', () => { if (nowId && Date.now() - lastSave > 3000) { lastSave = Date.now(); ls('vs_pos_' + nowId, lp.currentTime); } });
-lp.addEventListener('ended', () => { if (nowId) ls('vs_pos_' + nowId, null); });
-lp.addEventListener('pause', () => { if (nowId && lp.currentTime) ls('vs_pos_' + nowId, lp.currentTime); });
+let nowId = null;   // id of the episode in the Library player (see player.js)
 
 function libList() { if (!A || !A.libList) return null; try { return JSON.parse(A.libList()); } catch (e) { return []; } }
 let LOC = { save: null, play: null }, FOLDER_EPS = [];
@@ -503,9 +497,9 @@ function renderLib() {
   eps.forEach(ep => {
     const d = document.createElement('div'); d.className = 'ep' + (ep.id === nowId ? ' now' : '');
     const when = ep.created ? new Date(ep.created).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
-    const pos = +ls('vs_pos_' + ep.id) || 0;
+    const pos = plSavedPos(ep);
     d.innerHTML = '<div class="t">' + esc(ep.title) + (ep.where !== 'phone' ? '<span class="tagw">folder</span>' : '') + '</div><div class="m">' + fmtDur(ep.secs || 0) + ' \u00B7 ' + fmtMB(ep.size || 0) + ' ' + (FMTN[ep.fmt || 'mp3'] || 'MP3') + ' \u00B7 ' + esc(when) + (ep.voices ? ' \u00B7 ' + esc(ep.voices) : '')
-      + (pos > 5 ? ' \u00B7 resume at ' + fmtDur(pos) : '') + '</div><div class="b"></div>';
+      + (pos > 5 ? ' \u00B7 resume at ' + fmtDur(pos) : '') + (ep.hasCaps || ep.caps ? ' \u00B7 CC' : '') + '</div><div class="b"></div>';
     const b = d.querySelector('.b');
     const mk = (tx, f, cls) => { const x = document.createElement('button'); x.textContent = tx; if (cls) x.className = cls; x.onclick = f; b.appendChild(x); return x; };
     mk('\u25B6 Play', async ev => { const bt = ev.currentTarget; bt.disabled = true; try { await ensureLocal(ep, 'Fetching'); playEp(ep); } catch (e) { msg('libmsg', 'Could not open: ' + (e.message || e), 'err'); } bt.disabled = false; }, 'primary');
@@ -520,23 +514,13 @@ function renderLib() {
     });
     const del = mk('Delete', async () => {
       if (!del.classList.contains('arm')) { del.classList.add('arm'); del.textContent = 'Tap again to delete'; setTimeout(() => { del.classList.remove('arm'); del.textContent = 'Delete'; }, 3000); return; }
-      if (nowId === ep.id) { lp.pause(); lp.removeAttribute('src'); lp.load(); nowId = null; $('player').hidden = true; }
+      if (nowId === ep.id) plClose();
       const r = String(A.libDelete(ep.id)); ls('vs_pos_' + ep.id, null);
       FOLDER_EPS = FOLDER_EPS.filter(e => e.id !== ep.id); if (r.startsWith('ERR')) msg('libmsg', 'Delete problem: ' + r.slice(4), 'err'); renderLib();
     }, 'danger');
     box.appendChild(d);
   });
 }
-function playEp(ep) {
-  nowId = ep.id; $('player').hidden = false; $('nowtitle').textContent = ep.title;
-  const pos = +ls('vs_pos_' + ep.id) || 0;
-  lp.src = '/lib/' + ep.id + '.' + (ep.fmt || 'mp3');
-  lp.addEventListener('loadedmetadata', function f() { lp.removeEventListener('loadedmetadata', f); if (pos > 5 && pos < (lp.duration || 1e9) - 5) lp.currentTime = pos; lp.playbackRate = +ls('vs_speed') || 1; }, { once: true });
-  const p = lp.play(); if (p && p.catch) p.catch(e => msg('libmsg', 'Could not play: ' + e.message, 'err'));
-  try { if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({ title: ep.title, artist: ep.show || 'Voice Studio' }); } catch (e) { }
-  renderLib(); window.scrollTo(0, 0);
-}
-
 /* ---------- pages, tabs, menu ---------- */
 const PAGES = ['studio', 'lib', 'settings', 'prompt'];
 let curPage = 'studio';
@@ -561,7 +545,7 @@ document.querySelectorAll('#menu button').forEach(b => b.onclick = () => {
   else if (m === 'prompt') showPage('prompt');
   else if (m === 'update') { showPage('settings'); checkUpdate(true); }
 });
-window.vsBack = () => { if (!$('menu').hidden) { $('menu').hidden = true; return true; } if (curPage !== 'studio') { showPage('studio'); return true; } return false; };
+window.vsBack = () => { if (plBack()) return true; if (!$('menu').hidden) { $('menu').hidden = true; return true; } if (curPage !== 'studio') { showPage('studio'); return true; } return false; };
 
 /* settings */
 $('set_defaults').onclick = () => { $('defaults').click(); msg('setmsg', 'Voices and speed reset to Leda, Enceladus, 1.00.', 'ok'); };

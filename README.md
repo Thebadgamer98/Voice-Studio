@@ -69,4 +69,4 @@ ROADMAP.md planned work, tracked here
 
 ## Status
 
-Version 1.2. The web layer is tested in a headless browser; the Android shell has been built and signature-verified but is still being proven on real devices. See [ROADMAP.md](ROADMAP.md).
+Version 1.9 (lock-screen player, headset controls, captions). The web layer is tested in a headless browser; the Android shell has been built and signature-verified but is still being proven on real devices. See [ROADMAP.md](ROADMAP.md).

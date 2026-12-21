@@ -98,14 +98,40 @@
     <div class="msg" id="locmsg">Pick any folder Android can reach (phone storage, SD card, or a cloud app that appears in the folder picker). Episodes in those folders show up below.</div>
   </div>
   <div class="card" id="player" hidden>
-    <h2>Now playing</h2>
-    <div id="nowtitle" style="font-weight:600"></div>
-    <audio id="lp" controls preload="metadata"></audio>
-    <div class="row speed" style="margin-top:10px;gap:6px">
-      <div class="fit"><button id="back15">&minus;15s</button></div>
-      <div class="fit"><button id="fwd30">+30s</button></div>
-      <div class="fit" id="speeds"></div>
+    <div class="phead"><h2>Now playing</h2><button id="pclose" class="mini">Close</button></div>
+    <div id="nowtitle" class="ptitle"></div>
+    <div id="nowsec" class="psec"></div>
+    <div id="capbox" class="capbox">
+      <div id="capspk" class="capspk"></div>
+      <div id="captext" class="captext"></div>
+      <div id="capnext" class="capnext"></div>
     </div>
+    <div id="capnone" hidden>
+      <div class="msg" id="capmsg">There are no captions for this episode.</div>
+      <button id="mkcaps">Make captions from the saved script</button>
+    </div>
+    <div class="seekrow"><span id="tcur">0:00</span><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position"><span id="tdur">0:00</span></div>
+    <div class="transport">
+      <button id="pprevsec" aria-label="Previous section">|&#9664;</button>
+      <button id="pback" aria-label="Back 15 seconds">&minus;15</button>
+      <button id="pplay" class="primary">&#9654; Play</button>
+      <button id="pfwd" aria-label="Forward 30 seconds">+30</button>
+      <button id="pnextsec" aria-label="Next section">&#9654;|</button>
+    </div>
+    <div class="prow">
+      <button id="pprevs">&#9664; Sentence</button><button id="pnexts">Sentence &#9654;</button>
+      <button id="ptrans">Transcript</button><button id="cctog" aria-label="Captions on or off">CC</button>
+    </div>
+    <div class="prow speed">
+      <span class="lbl">Speed</span><span id="speeds" class="spds"></span>
+      <button id="spdn" aria-label="Slower">&minus;</button><b id="spval">1.00x</b><button id="spup" aria-label="Faster">+</button>
+    </div>
+    <div class="prow">
+      <span class="lbl">Sleep timer</span>
+      <select id="sleepsel" style="width:auto;flex:0 0 auto"><option value="0">Off</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="45">45 min</option><option value="60">60 min</option><option value="-1">End of section</option></select>
+      <span id="sleeplbl" class="lbl"></span>
+    </div>
+    <audio id="lp" preload="metadata" hidden></audio>
   </div>
   <div id="eps"></div>
   <div class="msg" id="libmsg"></div>
@@ -116,6 +142,21 @@
   <div class="card"><h2>Output format</h2>
     <div class="seg fmtseg"><button data-fmt="mp3">MP3 (small)</button><button data-fmt="wav">WAV (large)</button><button data-fmt="m4a">HE-AAC (tiny)</button></div>
     <p class="sub" style="margin:8px 0 0">Used for new builds. The Studio tab has the same switch.</p></div>
+  <div class="card" id="listencard"><h2>Listening &amp; captions</h2>
+    <div id="hpbox">
+      <label>Headphones: double-tap (or the Next button)</label>
+      <select id="hp_dbl"></select>
+      <label style="margin-top:10px">Headphones: triple-tap (or the Previous button)</label>
+      <select id="hp_tri"></select>
+      <label style="margin-top:10px">Back up a little when resuming after a break</label>
+      <select id="rewind"><option value="0">Do not back up</option><option value="3">3 seconds</option><option value="5">5 seconds</option><option value="10">10 seconds</option><option value="15">15 seconds</option></select>
+      <p class="sub" style="margin:8px 0 12px">A single tap on your headphones always plays or pauses. Headsets that send a Next or Previous button for double and triple taps follow the same two choices.</p>
+    </div>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="cc_default"> Show captions in the player</label>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="cc_awake"> Keep the screen on while the transcript is open</label>
+    <label style="margin-top:10px">Caption text size</label>
+    <div class="seg" id="ccsize"><button data-z="16">Small</button><button data-z="19">Medium</button><button data-z="24">Large</button><button data-z="30">Huge</button></div>
+  </div>
   <div class="card"><h2>Defaults</h2>
     <div class="row"><div class="fit"><button id="set_defaults">Reset voices &amp; speed (Leda, Enceladus, 1.00)</button></div></div>
     <div class="row" style="margin-top:10px"><div class="fit"><button id="set_clearkey" class="danger">Remove saved API key</button></div></div>
@@ -155,6 +196,25 @@
     <div class="msg" id="p_msg"></div></div>
 </div>
 
+
+<div id="tview" hidden>
+  <div class="thead">
+    <button id="tclose">&larr; Back</button>
+    <div id="ttitle"></div>
+    <button id="tfollow" class="mini on">Follow</button>
+  </div>
+  <div id="tbody"></div>
+  <div class="tfoot">
+    <div class="tbar2"><button id="tsrt">Save .srt</button><button id="ttxt">Save .txt</button><button id="tshare">Share</button><button id="tsm">A&minus;</button><button id="tbig">A+</button></div>
+    <div class="msg" id="tmsg" style="margin:0 0 6px"></div>
+    <div class="transport">
+      <button id="tprevs">&#9664;</button><button id="tback">&minus;15</button>
+      <button id="tplay" class="primary">&#9654; Play</button>
+      <button id="tfwd">+30</button><button id="tnexts">&#9654;</button>
+    </div>
+  </div>
+</div>
+
 <div id="dock">
   <div class="bar" id="bar" hidden><i></i></div>
   <div id="buildrow"><button class="go" id="build">Build the full podcast</button></div>
@@ -163,5 +223,7 @@
 
 <script src="clips.js"></script>
 <script src="default_script.js"></script>
+<script src="captions.js"></script>
 <script src="app.js"></script>
+<script src="player.js"></script>
 </body></html>

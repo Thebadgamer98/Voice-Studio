@@ -62,7 +62,7 @@ import java.util.regex.Pattern;
  */
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
-    private static final int REQ_FILE = 41, REQ_STORAGE = 42, REQ_TREE = 43;
+    private static final int REQ_FILE = 41, REQ_STORAGE = 42, REQ_TREE = 43, REQ_NOTIF = 44;
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
 
     private WebView web;
@@ -116,6 +116,32 @@ public class MainActivity extends Activity {
         return false;
     }
     private final Map<String, Ref> refs = new ConcurrentHashMap<String, Ref>();
+
+    /** Caption data (start/end/speaker/text per sentence) lives inside an episode's info JSON; keep it out of the Library list. */
+    private final Map<String, String> capCache = new ConcurrentHashMap<String, String>();
+
+    private void stripCaps(JSONObject o, String id) {
+        try {
+            JSONObject c = o.optJSONObject("caps");
+            if (c != null) { capCache.put(id, c.toString()); o.remove("caps"); o.put("hasCaps", true); }
+            else if (capCache.containsKey(id) || new File(podcasts, id + ".caps.json").isFile()) o.put("hasCaps", true);
+        } catch (Exception e) { }
+    }
+
+    private void askNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33 || prefs.getBoolean("asked_notif", false)) return;
+        final String p = "android.permission.POST_NOTIFICATIONS";
+        runOnUiThread(new Runnable() {
+            public void run() {
+                try {
+                    if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) {
+                        prefs.edit().putBoolean("asked_notif", true).apply();
+                        requestPermissions(new String[]{p}, REQ_NOTIF);
+                    }
+                } catch (Exception e) { }
+            }
+        });
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -494,6 +520,7 @@ public class MainActivity extends Activity {
                 if (!ID.matcher(id).matches()) { if (ID.matcher(base).matches()) id = base; else continue; }
                 String[] a = byName.get(base + "." + ext);
                 o.put("id", id);
+                stripCaps(o, id);
                 o.put("where", "folder");
                 o.put("fmt", ext);
                 o.put("size", Long.parseLong(a[1]));
@@ -630,6 +657,7 @@ public class MainActivity extends Activity {
                         pipe(in, bo);
                         JSONObject o = new JSONObject(bo.toString("UTF-8"));
                         o.put("id", id);
+                        stripCaps(o, id);
                         o.put("size", mp3.length());
                         l.add(o);
                     } catch (Exception e) { }
@@ -718,6 +746,13 @@ public class MainActivity extends Activity {
             new File(podcasts, id + ".wav").delete();
             new File(podcasts, id + ".m4a").delete();
             new File(podcasts, id + ".json").delete();
+            new File(podcasts, id + ".caps.json").delete();
+            capCache.remove(id);
+            prefs.edit().remove("pos_" + id).apply();
+            if (id.equals(PlayerService.sId)) {            // it is the episode on the lock screen: stop it
+                Intent st = new Intent(PlayerService.A_STOP); st.putExtra("id", id);
+                PlayerService.send(MainActivity.this, st, false);
+            }
             File pd = new File(getCacheDir(), "play");
             new File(pd, id + ".mp3").delete();
             new File(pd, id + ".wav").delete();
@@ -972,6 +1007,90 @@ public class MainActivity extends Activity {
                     try { startActivity(Intent.createChooser(i, title)); } catch (Exception e) { }
                 }
             });
+        }
+
+        /* ---------- captions ---------- */
+
+        /** Caption data for an episode as JSON text, or "" if it has none. */
+        @JavascriptInterface
+        public String capGet(String id) {
+            try {
+                if (!ID.matcher(id).matches()) return "";
+                String c = capCache.get(id);
+                if (c == null) {
+                    File m = new File(podcasts, id + ".json");
+                    if (m.isFile()) {
+                        JSONObject o = new JSONObject(readAll(new FileInputStream(m)));
+                        JSONObject cc = o.optJSONObject("caps");
+                        if (cc != null) c = cc.toString();
+                    }
+                }
+                if (c == null) {
+                    File f = new File(podcasts, id + ".caps.json");
+                    if (f.isFile()) c = readAll(new FileInputStream(f));
+                }
+                if (c == null) return "";
+                capCache.put(id, c);
+                return c;
+            } catch (Exception e) { return ""; }
+        }
+
+        /** Store captions made after the fact (approximate ones for older episodes). */
+        @JavascriptInterface
+        public String capSave(String id, String json) {
+            try {
+                if (!ID.matcher(id).matches()) return "ERR:bad id";
+                new JSONObject(json);                                  // must be valid JSON
+                FileOutputStream o = new FileOutputStream(new File(podcasts, id + ".caps.json"));
+                try { o.write(json.getBytes("UTF-8")); } finally { o.close(); }
+                capCache.put(id, json);
+                return "OK";
+            } catch (Exception e) { return err(e); }
+        }
+
+        /* ---------- player (see PlayerService) ---------- */
+
+        @JavascriptInterface
+        public String pLoad(String id, String ext, String title, String show, int startMs, double rate, boolean auto, String chapters) {
+            if (id == null || !ID.matcher(id).matches()) return "ERR:bad id";
+            if (!"wav".equals(ext) && !"m4a".equals(ext)) ext = "mp3";
+            askNotificationPermission();
+            Intent i = new Intent(PlayerService.A_LOAD);
+            i.putExtra("id", id); i.putExtra("ext", ext); i.putExtra("title", title); i.putExtra("show", show);
+            i.putExtra("startMs", startMs); i.putExtra("rate", rate); i.putExtra("auto", auto); i.putExtra("chapters", chapters);
+            PlayerService.send(MainActivity.this, i, true);
+            return "OK";
+        }
+
+        @JavascriptInterface public void pPlay() { PlayerService.send(MainActivity.this, new Intent(PlayerService.A_PLAY), true); }
+        @JavascriptInterface public void pPause() { PlayerService.send(MainActivity.this, new Intent(PlayerService.A_PAUSE), false); }
+        @JavascriptInterface public void pToggle() { PlayerService.send(MainActivity.this, new Intent(PlayerService.A_TOGGLE), true); }
+        @JavascriptInterface public void pSeek(int ms) { PlayerService.send(MainActivity.this, new Intent(PlayerService.A_SEEK).putExtra("ms", ms), false); }
+        @JavascriptInterface public void pSkip(int ms) { PlayerService.send(MainActivity.this, new Intent(PlayerService.A_SKIP).putExtra("ms", ms), false); }
+        @JavascriptInterface public void pChapter(int dir) { PlayerService.send(MainActivity.this, new Intent(PlayerService.A_CHAPTER).putExtra("dir", dir), false); }
+        @JavascriptInterface public void pRate(double r) { PlayerService.send(MainActivity.this, new Intent(PlayerService.A_RATE).putExtra("rate", r), false); }
+        /** minutes; 0 = off; -1 = at the end of the current section */
+        @JavascriptInterface public void pSleep(int min) { PlayerService.send(MainActivity.this, new Intent(PlayerService.A_SLEEP).putExtra("min", min), false); }
+        @JavascriptInterface public void pStop() { PlayerService.send(MainActivity.this, new Intent(PlayerService.A_STOP), false); }
+        @JavascriptInterface public String pState() { return PlayerService.stateJson(); }
+
+        /** Where the last listen stopped, in ms; -1 if never played. */
+        @JavascriptInterface
+        public int pSavedPos(String id) { return prefs.getInt("pos_" + id, -1); }
+
+        /** Listening options: hp_dbl, hp_tri (headset taps), rewind (seconds to back up after a long pause). */
+        @JavascriptInterface
+        public void pSetOpt(String key, String val) {
+            if ("hp_dbl".equals(key) || "hp_tri".equals(key)) prefs.edit().putString(key, val).apply();
+            else if ("rewind".equals(key)) { try { prefs.edit().putInt("rewind", Math.max(0, Math.min(30, Integer.parseInt(val)))).apply(); } catch (Exception e) { } }
+        }
+
+        @JavascriptInterface
+        public String pGetOpt(String key) {
+            if ("hp_dbl".equals(key)) return prefs.getString(key, "toggle");
+            if ("hp_tri".equals(key)) return prefs.getString(key, "back15");
+            if ("rewind".equals(key)) return String.valueOf(prefs.getInt("rewind", 3));
+            return "";
         }
 
         @JavascriptInterface

@@ -13,3 +13,9 @@ Notes: the repo must be public for the app to read releases without a token. The
 
 ## Automatic publishing
 Pushing a new `dist/Voice_Studio.apk` to `main` triggers `.github/workflows/release.yml`, which publishes release `v<versionName>` with that APK. No manual GitHub steps.
+
+## Build notes (1.9+)
+
+- The build refuses to run without `voice_studio.keystore` (set `ALLOW_NEW_KEY=1` only for throw-away test builds; never publish those).
+- The player service needs `android:foregroundServiceType`, which the old android-23 `aapt` cannot compile. `build_apk.sh` therefore compiles a stand-in attribute and `tools/patch_fgs_type.py` rewrites its id in the finished APK. If the build says it could not patch the manifest, the stand-in was not found exactly once.
+- Tests: `python3 tests/web_smoke_test.py` and `python3 tests/player_test.py` (headless browser, mocked Android bridge). Neither can test the real lock screen, headset keys or notification; check those on a phone.
