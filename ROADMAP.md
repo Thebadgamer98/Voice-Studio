@@ -19,3 +19,7 @@ Status: `[ ]` not started, `[~]` in progress, `[x]` done.
 - The API key is never stored in the repo or APK; it lives in the app on the phone.
 - The signing keystore is kept off GitHub. Releases are built locally and attached by hand (or by a CI secret later).
 - Background audio with the screen off is not guaranteed yet (would need a media foreground service); revisit after item 7.
+
+## 1.4
+- [x] Episode files in the save folder are named "Show - Title" (was the internal ID); the info file next to it has the same name. Duplicates get " (2)". Older ID-named episodes still show up.
+- [x] Script library: every script you upload or paste is saved automatically (Studio > Saved scripts) and copied to a `Scripts` subfolder of your save folder. Tap to reuse, double-tap Delete to remove.

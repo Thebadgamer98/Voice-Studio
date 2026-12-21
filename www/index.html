@@ -40,6 +40,9 @@
       <div class="row" style="margin-top:8px"><div class="fit"><button id="usepaste">Use pasted script</button></div></div>
     </details>
     <div class="msg" id="scriptmsg"></div>
+    <details id="scrbox" hidden><summary>Saved scripts<span id="scrcount"></span></summary>
+      <div id="scrlist" style="margin-top:8px"></div>
+    </details>
     <details><summary>Script formats</summary>
       <p class="sub" style="margin:8px 0 0"><b>JSON:</b> <code>{"title":"...","show":"...","sections":[{"title":"...","lines":[["E","Emma line"],["G","George line"]]}]}</code><br>
       <b>Text:</b> lines starting <code>Emma:</code> / <code>George:</code> (or <code>E:</code> / <code>G:</code>). A line starting with <code>#</code> starts a new section. Spell numbers out.</p>

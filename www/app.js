@@ -118,8 +118,8 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
   try { const raw = ls('vs_script'); if (raw) { setScript(JSON.parse(raw), ls('vs_scriptname') || '', false); loaded = true; } } catch (e) { }
   if (!loaded) setScript(window.DEFAULT_SCRIPT, '', false);
 })();
-function useScriptText(raw, fname) {
-  try { const sc = parseScript(raw, fname); setScript(sc, fname || 'pasted script'); msg('scriptmsg', 'Loaded: ' + sc.title + ' (' + allLines().length + ' lines).', 'ok'); }
+function useScriptText(raw, fname, fromLib) {
+  try { const sc = parseScript(raw, fname); setScript(sc, fname || 'pasted script'); if (!fromLib) saveToScriptLibrary(sc, raw); msg('scriptmsg', (fromLib ? 'Loaded from library: ' : 'Loaded and saved to your script library: ') + sc.title + ' (' + allLines().length + ' lines).', 'ok'); }
   catch (e) { msg('scriptmsg', String(e.message || e), 'err'); }
 }
 $('upload').onclick = () => $('file').click();
@@ -130,6 +130,42 @@ $('file').onchange = async e => {
 };
 $('usepaste').onclick = () => useScriptText($('paste').value, 'pasted script');
 $('resetscript').onclick = () => { ls('vs_script', null); ls('vs_scriptname', null); setScript(window.DEFAULT_SCRIPT, '', false); msg('scriptmsg', 'Back to the built-in Yard Gamble script.', 'ok'); };
+
+/* ---------- scripts library ---------- */
+let SCR = [];
+const scrTitle = f => f.replace(/\.(json|txt)$/i, '');
+function scriptsList() { if (!A || !A.scriptList) return []; try { return JSON.parse(A.scriptList()); } catch (e) { return []; } }
+function saveToScriptLibrary(sc, raw) {
+  if (!A || !A.scriptSave || !raw) return;
+  try { A.scriptSave((sc.show ? sc.show + ' - ' : '') + sc.title, raw); renderScripts(); } catch (e) { }
+}
+function renderScripts() {
+  const box = $('scrlist'); if (!box) return;
+  SCR = scriptsList().sort((a, b) => (b.mtime || 0) - (a.mtime || 0) || a.file.localeCompare(b.file));
+  $('scrcount').textContent = SCR.length ? ' (' + SCR.length + ')' : '';
+  box.innerHTML = SCR.length ? '' : '<div class="sub">No saved scripts yet. Scripts you upload or paste are saved here automatically.</div>';
+  SCR.forEach(s => {
+    const row = document.createElement('div'); row.className = 'row'; row.style.margin = '6px 0';
+    row.innerHTML = '<div class="fit"><button class="scruse" style="text-align:left;width:100%">' + esc(scrTitle(s.file)) + (s.where === 'folder' ? ' <span class="sub">(folder)</span>' : '') + '</button></div><div><button class="scrdel">Delete</button></div>';
+    row.querySelector('.scruse').onclick = () => {
+      const r = String(A.scriptRead(s.file));
+      if (r.startsWith('ERR')) return msg('scriptmsg', r.slice(4), 'err');
+      useScriptText(r.slice(3), s.file, true);
+      window.scrollTo(0, 0);
+    };
+    const d = row.querySelector('.scrdel'); let armed = 0;
+    d.onclick = () => {
+      if (!armed) { armed = 1; d.textContent = 'Tap again'; setTimeout(() => { armed = 0; d.textContent = 'Delete'; }, 3000); return; }
+      A.scriptDelete(s.file); renderScripts();
+    };
+    box.appendChild(row);
+  });
+}
+if (A && A.scriptList) {
+  $('scrbox').hidden = false;
+  $('scrbox').addEventListener('toggle', () => { if ($('scrbox').open) { renderScripts(); try { A.scanStart(); let n = 0; const iv = setInterval(() => { try { const r = JSON.parse(A.scanResult()); if (r.state !== 'working' || ++n > 40) { clearInterval(iv); renderScripts(); } } catch (e) { clearInterval(iv); } }, 500); } catch (e) { } } });
+  renderScripts();
+}
 
 /* ---------- Google TTS ---------- */
 function splitText(t, max) {
@@ -323,7 +359,7 @@ $('build').onclick = async () => {
     if (A && A.libBegin) {
       bar(.96); msg('bmsg', 'Saving to your Library...'); btn('Saving...');
       const id = 'ep' + Date.now().toString(36);
-      const meta = { id, title: S.script.title, show: S.script.show || '', secs: Math.round(secs), lines: L.length, fmt: S.fmt, voices: voices.E + ' & ' + voices.G, rate: rate(), created: new Date().toISOString() };
+      const meta = { id, fname: safeName((S.script.show ? S.script.show + ' - ' : '') + S.script.title), title: S.script.title, show: S.script.show || '', secs: Math.round(secs), lines: L.length, fmt: S.fmt, voices: voices.E + ' & ' + voices.G, rate: rate(), created: new Date().toISOString() };
       const r = await pushToNative(() => { const x = A.libBegin(id); return String(x).startsWith('ERR') ? x : id; }, (t, c) => A.libAppend(t, c), t => A.libEnd(t, JSON.stringify(meta)), audio);
       if (String(r).startsWith('ERR')) throw new Error(String(r).slice(4));
       S.last.id = id; saved = ' Saved to your Library.';

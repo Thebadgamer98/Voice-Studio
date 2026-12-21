@@ -34,6 +34,9 @@ MOCK="""
   scanStart(){return 'OK'}, scanResult(){return JSON.stringify({state:'done',eps:window.__feps||[],msg:''})},
   libPrepare(id){window.__prep=id;this._p=0;window.__op='working';return 'OK'},
   opStatus(){ if(window.__op==='working'){this._p=(this._p||0)+1; if(this._p>2)window.__op='done'} return JSON.stringify({state:window.__op||'idle',done:1,total:3,msg:''})},
+  scriptSave(n,x){(window.__scr=window.__scr||{})[n+(x.trim()[0]=='{'?'.json':'.txt')]=x;return 'OK'},
+  scriptList(){return JSON.stringify(Object.keys(window.__scr||{}).map(f=>({file:f,size:1,mtime:1,where:'phone'})))},
+  scriptRead(f){return 'OK:'+window.__scr[f]}, scriptDelete(f){delete window.__scr[f];return 'OK'},
   copyText(x){window.__copied=x;return 'OK'}, shareText(){window.__shared=1}
  };
 })();
@@ -80,6 +83,11 @@ def main():
     open("/tmp/bad.json","w").write('{"sections":[{"lines":[["X","hi"]]}]}'); pg.set_input_files("#file","/tmp/bad.json"); pg.wait_for_timeout(300); print("bad json:",pg.inner_text("#scriptmsg"))
     open("/tmp/s.json","w").write(json.dumps({"title":"JSON Ep","show":"Test Show","sections":[{"title":"a","lines":[["E","One."],["G","Two."],["G","Three."],["E","Four."],["G","Five."]]}]}))
     pg.set_input_files("#file","/tmp/s.json"); pg.wait_for_timeout(300); print("json upload:",pg.inner_text("#scriptmsg"))
+    print("saved scripts:",pg.evaluate("Object.keys(window.__scr||{})"))
+    pg.click("#scrbox summary"); pg.wait_for_timeout(500); print("library rows:",pg.locator(".scruse").count(),"| count label:",pg.inner_text("#scrcount"))
+    pg.locator(".scruse").first.click(); pg.wait_for_timeout(200); print("load from library:",pg.inner_text("#scriptmsg"))
+    n0=pg.locator(".scruse").count(); d=pg.locator(".scrdel").first; d.click(); d.click(); pg.wait_for_timeout(200); print("after delete rows:",n0,"->",pg.locator(".scruse").count())
+    pg.evaluate("1")
     calls.clear()
     pg.click("#build"); pg.wait_for_selector("#dlmain",timeout=60000)
     print("build msg:",pg.inner_text("#bmsg")); print("voices used:",sorted(set(c[0] for c in calls)),"calls",len(calls),"awake now",pg.evaluate("window.__awake"))

@@ -74,12 +74,51 @@ public class MainActivity extends Activity {
     static volatile long opDone = 0, opTotal = 0;
     static volatile String scanJson = "[]";
     private static class Ref { Uri tree; String audioDoc, metaDoc, ext; long size; }
+    private static class SRef { Uri tree; String doc; long size; }
+    private final Map<String, SRef> sRefs = new ConcurrentHashMap<String, SRef>();
+    private File scriptsDir;
+
+    private static String cleanName(String s, String fallback) {
+        if (s == null) s = "";
+        s = s.replaceAll("[^\\p{L}\\p{N} ,.'()_-]", "").replaceAll("\\s+", " ").trim();
+        if (s.length() > 90) s = s.substring(0, 90).trim();
+        return s.length() == 0 ? fallback : s;
+    }
+
+    /** Find a child directory called name under the tree root, creating it if missing. */
+    private Uri childDir(Uri tree, String name, boolean create) throws Exception {
+        String rootId = DocumentsContract.getTreeDocumentId(tree);
+        Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootId);
+        Cursor c = getContentResolver().query(kids, new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null);
+        if (c != null) {
+            try {
+                while (c.moveToNext())
+                    if (name.equals(c.getString(1)) && DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2)))
+                        return docUri(tree, c.getString(0));
+            } finally { c.close(); }
+        }
+        if (!create) return null;
+        return DocumentsContract.createDocument(getContentResolver(), docUri(tree, rootId), DocumentsContract.Document.MIME_TYPE_DIR, name);
+    }
+
+    private boolean nameTaken(Uri parentDoc, Uri tree, String name) {
+        try {
+            Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(parentDoc));
+            Cursor c = getContentResolver().query(kids, new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null);
+            if (c == null) return false;
+            try { while (c.moveToNext()) if (name.equalsIgnoreCase(c.getString(0))) return true; } finally { c.close(); }
+        } catch (Exception e) { }
+        return false;
+    }
     private final Map<String, Ref> refs = new ConcurrentHashMap<String, Ref>();
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         podcasts = new File(getFilesDir(), "podcasts");
+        scriptsDir = new File(getFilesDir(), "scripts");
+        scriptsDir.mkdirs();
         podcasts.mkdirs();
         prefs = getSharedPreferences("vs", 0);
         FrameLayout root = new FrameLayout(this);
@@ -360,13 +399,14 @@ public class MainActivity extends Activity {
         for (Map.Entry<String, String[]> e : byName.entrySet()) {
             String n = e.getKey();
             if (n == null || !n.endsWith(".json")) continue;
-            String id = n.substring(0, n.length() - 5);
-            if (!ID.matcher(id).matches()) continue;
-            String ext = byName.containsKey(id + ".mp3") ? "mp3" : (byName.containsKey(id + ".wav") ? "wav" : null);
+            String base = n.substring(0, n.length() - 5);
+            String ext = byName.containsKey(base + ".mp3") ? "mp3" : (byName.containsKey(base + ".wav") ? "wav" : null);
             if (ext == null) continue;
             try {
                 JSONObject o = new JSONObject(readAll(getContentResolver().openInputStream(docUri(tree, e.getValue()[0]))));
-                String[] a = byName.get(id + "." + ext);
+                String id = o.optString("id", "");
+                if (!ID.matcher(id).matches()) { if (ID.matcher(base).matches()) id = base; else continue; }
+                String[] a = byName.get(base + "." + ext);
                 o.put("id", id);
                 o.put("where", "folder");
                 o.put("fmt", ext);
@@ -377,6 +417,24 @@ public class MainActivity extends Activity {
                 refs.put(id, r);
             } catch (Exception ex) { }
         }
+        try {
+            Uri sd = childDir(tree, "Scripts", false);
+            if (sd != null) {
+                Uri sk = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(sd));
+                Cursor sc = getContentResolver().query(sk, new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_SIZE}, null, null, null);
+                if (sc != null) {
+                    try {
+                        while (sc.moveToNext()) {
+                            String nm = sc.getString(1);
+                            if (nm == null || !(nm.endsWith(".json") || nm.endsWith(".txt"))) continue;
+                            SRef sr = new SRef(); sr.tree = tree; sr.doc = sc.getString(0); sr.size = sc.getLong(2);
+                            sRefs.put(nm, sr);
+                        }
+                    } finally { sc.close(); }
+                }
+            }
+        } catch (Exception ex) { }
     }
 
     private void copyToFolder(final String id, final String fmt, final String metaJson, final Uri tree) {
@@ -387,7 +445,11 @@ public class MainActivity extends Activity {
             public void run() {
                 try {
                     Uri parent = docUri(tree, DocumentsContract.getTreeDocumentId(tree));
-                    Uri au = DocumentsContract.createDocument(getContentResolver(), parent, fmt.equals("wav") ? "audio/wav" : "audio/mpeg", id + "." + fmt);
+                    String want = id;
+                    try { want = cleanName(new JSONObject(metaJson).optString("fname", ""), id); } catch (Exception e) { }
+                    String base = want; int k = 2;
+                    while (nameTaken(parent, tree, base + "." + fmt) || nameTaken(parent, tree, base + ".json")) base = want + " (" + (k++) + ")";
+                    Uri au = DocumentsContract.createDocument(getContentResolver(), parent, fmt.equals("wav") ? "audio/wav" : "audio/mpeg", base + "." + fmt);
                     if (au == null) throw new IOException("the folder would not let me create a file");
                     OutputStream o = getContentResolver().openOutputStream(au, "w");
                     InputStream in = new FileInputStream(audio);
@@ -396,7 +458,7 @@ public class MainActivity extends Activity {
                         int n;
                         while ((n = in.read(buf)) > 0) { o.write(buf, 0, n); opDone += n; }
                     } finally { in.close(); o.close(); }
-                    Uri mu = DocumentsContract.createDocument(getContentResolver(), parent, "application/json", id + ".json");
+                    Uri mu = DocumentsContract.createDocument(getContentResolver(), parent, "application/json", base + ".json");
                     if (mu == null) throw new IOException("could not write the episode info file");
                     OutputStream mo = getContentResolver().openOutputStream(mu, "w");
                     try { mo.write(metaJson.getBytes("UTF-8")); } finally { mo.close(); }
@@ -404,6 +466,57 @@ public class MainActivity extends Activity {
                     new File(podcasts, id + ".json").delete();
                     opState = "done";
                 } catch (Exception e) { opMsg = String.valueOf(e.getMessage()); opState = "failed"; }
+            }
+        }).start();
+    }
+
+    private String scriptsJson() {
+        JSONArray a = new JSONArray();
+        try {
+            java.util.HashSet<String> seen = new java.util.HashSet<String>();
+            File[] fs = scriptsDir.listFiles();
+            if (fs != null) for (File f : fs) {
+                JSONObject o = new JSONObject();
+                o.put("file", f.getName()); o.put("size", f.length()); o.put("mtime", f.lastModified()); o.put("where", "phone");
+                a.put(o); seen.add(f.getName());
+            }
+            for (Map.Entry<String, SRef> e : sRefs.entrySet()) {
+                if (seen.contains(e.getKey())) continue;
+                JSONObject o = new JSONObject();
+                o.put("file", e.getKey()); o.put("size", e.getValue().size); o.put("mtime", 0); o.put("where", "folder");
+                a.put(o);
+            }
+        } catch (Exception e) { }
+        return a.toString();
+    }
+
+    private Uri findChild(Uri tree, Uri dir, String name) {
+        try {
+            Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(dir));
+            Cursor c = getContentResolver().query(kids, new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null);
+            if (c == null) return null;
+            try { while (c.moveToNext()) if (name.equals(c.getString(1))) return docUri(tree, c.getString(0)); } finally { c.close(); }
+        } catch (Exception e) { }
+        return null;
+    }
+
+    /** Best-effort copy of a script into the Scripts subfolder of the save folder. */
+    private void mirrorScript(final String file, final String text) {
+        final Uri tree = treeOf("save");
+        if (tree == null) return;
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    Uri sd = childDir(tree, "Scripts", true);
+                    if (sd == null) return;
+                    Uri old = findChild(tree, sd, file);
+                    if (old != null) DocumentsContract.deleteDocument(getContentResolver(), old);
+                    Uri d = DocumentsContract.createDocument(getContentResolver(), sd, file.endsWith(".json") ? "application/json" : "text/plain", file);
+                    if (d == null) return;
+                    OutputStream o = getContentResolver().openOutputStream(d, "w");
+                    try { o.write(text.getBytes("UTF-8")); } finally { o.close(); }
+                } catch (Exception e) { }
             }
         }).start();
     }
@@ -598,7 +711,7 @@ public class MainActivity extends Activity {
                 public void run() {
                     try {
                         JSONArray out = new JSONArray();
-                        refs.clear();
+                        refs.clear(); sRefs.clear();
                         Uri a = treeOf("save"), b = treeOf("play");
                         if (a != null) scanTree(a, out);
                         if (b != null && !b.equals(a)) scanTree(b, out);
@@ -612,7 +725,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String scanResult() {
-            return "{\"state\":\"" + scanState + "\",\"msg\":" + JSONObject.quote(scanMsg) + ",\"eps\":" + scanJson + "}";
+            return "{\"state\":\"" + scanState + "\",\"msg\":" + JSONObject.quote(scanMsg) + ",\"eps\":" + scanJson + ",\"scripts\":" + scriptsJson() + "}";
         }
 
         @JavascriptInterface
@@ -648,6 +761,50 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String opStatus() {
             return "{\"state\":\"" + opState + "\",\"done\":" + opDone + ",\"total\":" + opTotal + ",\"msg\":" + JSONObject.quote(opMsg) + "}";
+        }
+
+        @JavascriptInterface
+        public String scriptSave(String name, String text) {
+            try {
+                String base = cleanName(name, "Script");
+                String ext = text.trim().startsWith("{") || text.trim().startsWith("[") ? ".json" : ".txt";
+                scriptsDir.mkdirs();
+                File[] old = scriptsDir.listFiles();
+                if (old != null) for (File f : old) if (f.getName().equals(base + ".json") || f.getName().equals(base + ".txt")) f.delete();
+                FileOutputStream o = new FileOutputStream(new File(scriptsDir, base + ext));
+                try { o.write(text.getBytes("UTF-8")); } finally { o.close(); }
+                mirrorScript(base + ext, text);
+                return "OK:" + base + ext;
+            } catch (Exception e) { return err(e); }
+        }
+
+        @JavascriptInterface
+        public String scriptList() { return scriptsJson(); }
+
+        @JavascriptInterface
+        public String scriptRead(String file) {
+            try {
+                if (file.contains("/") || file.contains("\\")) return "ERR:bad name";
+                File f = new File(scriptsDir, file);
+                if (f.exists()) return "OK:" + readAll(new FileInputStream(f));
+                SRef r = sRefs.get(file);
+                if (r == null) return "ERR:That script is no longer there.";
+                return "OK:" + readAll(getContentResolver().openInputStream(docUri(r.tree, r.doc)));
+            } catch (Exception e) { return err(e); }
+        }
+
+        @JavascriptInterface
+        public String scriptDelete(String file) {
+            try {
+                if (file.contains("/") || file.contains("\\")) return "ERR:bad name";
+                new File(scriptsDir, file).delete();
+                SRef r = sRefs.remove(file);
+                if (r != null) DocumentsContract.deleteDocument(getContentResolver(), docUri(r.tree, r.doc));
+                final String fn = file;
+                Uri tree = treeOf("save");
+                if (tree != null) { try { Uri sd = childDir(tree, "Scripts", false); if (sd != null) { Uri d = findChild(tree, sd, fn); if (d != null) DocumentsContract.deleteDocument(getContentResolver(), d); } } catch (Exception e) { } }
+                return "OK";
+            } catch (Exception e) { return err(e); }
         }
 
         @JavascriptInterface
