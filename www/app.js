@@ -378,6 +378,39 @@ function refreshBuild() {
   else if (!wait && JOBS.some(j => j.state === 'done')) bar(1);
   $('jobclear').hidden = !JOBS.some(j => FINISHED.includes(j.state));
   if (A && A.keepAwake) A.keepAwake(awakeNeeded());
+  keepQueue(); tellPhone();
+}
+// Unfinished builds are remembered, so if the app is closed they can be started again with one tap.
+function keepQueue() {
+  if (!restored) return;
+  const left = JOBS.filter(j => j.state !== 'done' && j.state !== 'cancelled').map(j => ({ sc: j.sc, asg: j.asg, rt: j.rt, fmt: j.fmt, kbps: j.kbps }));
+  const s = left.length ? JSON.stringify(left) : null;
+  if (s !== lastQueue) { lastQueue = s; ls('vs_queue', s); }
+}
+let lastQueue = null, restored = false, lastTell = '', tellAt = 0, tellTimer = 0;
+function tellPhone() {                                   // the progress notification that keeps builds alive
+  if (!(A && A.buildState)) return;
+  const n = jobsPending(), act = JOBS.filter(j => j.state === 'running');
+  const pct = act.length ? Math.round(act.reduce((x, j) => x + j.p, 0) / act.length * 100) : 0;
+  const text = act.map(j => j.sc.title).join(', ');
+  const sig = n + '|' + pct + '|' + text; if (sig === lastTell) return;
+  clearTimeout(tellTimer);
+  const countChanged = lastTell.split('|')[0] !== String(n);
+  if (!countChanged && Date.now() - tellAt < 1000) { tellTimer = setTimeout(tellPhone, 1000); return; }
+  lastTell = sig; tellAt = Date.now(); A.buildState(n, pct, text);
+}
+function restoreQueue() {
+  let left = []; try { left = JSON.parse(ls('vs_queue') || '[]'); } catch (e) { }
+  left.forEach(x => {
+    if (!x || !x.sc || !x.sc.sections) return;
+    const job = { n: ++jobN, sc: x.sc, L: linesOf(x.sc), asg: x.asg, rt: x.rt, fmt: x.fmt, kbps: x.kbps, state: 'error', p: 0, cancel: false, result: null };
+    job.el = makeJobEl(job); $('jobs').appendChild(job.el); JOBS.push(job);
+    job.el.querySelector('.js').textContent = 'Interrupted';
+    job.el.querySelector('.jm').textContent = 'The app closed before this one finished. "Try again" builds it from the start.';
+    jobButtons(job);
+  });
+  restored = true;
+  if (left.length) refreshBuild();
 }
 function jobMsg(job, t, cls) {
   const m = job.el.querySelector('.jm'); m.className = 'jm msg' + (cls ? ' ' + cls : ''); m.textContent = t;
@@ -499,9 +532,11 @@ async function runJob(job) {
     JOBS.forEach(o => { if (o !== job && o.result) o.result.pcm = null; });   // keep the big raw audio for the newest only
     S.last = R;
     jobProg(job, 1, 'Done'); jobButtons(job); showResult(job, mm, saved);
+    if (A && A.notifyReady) A.notifyReady('Podcast ready', job.sc.title + ' \u00B7 ' + mm);
   } catch (e) {
     job.state = job.cancel ? 'cancelled' : 'error';
     const t = job.cancel ? 'Cancelled.' : String(e.message || e) + '\nLines already rendered are kept, so "Try again" carries on.';
+    if (!job.cancel && A && A.notifyReady) A.notifyReady('Podcast failed', job.sc.title + ': open Voice Studio to try again.');
     job.el.querySelector('.js').textContent = job.cancel ? 'Cancelled' : 'Failed'; jobMsg(job, t, job.cancel ? '' : 'err'); jobButtons(job);
   }
   refreshBuild(); pump();
@@ -610,39 +645,6 @@ async function ensureLocal(ep, label) {
   const r = String(A.libPrepare(ep.id)); if (r.startsWith('ERR')) throw new Error(r.slice(4));
   await opWait(s => msg('libmsg', (label || 'Fetching') + ' from folder... ' + (s.total ? Math.round(s.done / s.total * 100) + '%' : fmtMB(s.done))));
   msg('libmsg', '');
-}
-function renderLib() {
-  const box = $('eps'); box.innerHTML = '';
-  if (A && A.locations) readLocs();
-  const eps = A ? allEps() : null;
-  if (eps === null) { box.innerHTML = '<div class="card">The Library is only available in the Android app. In a browser, use the download buttons after building.</div>'; return; }
-  if (!eps.length) { box.innerHTML = '<div class="card">Nothing here yet. Build a podcast in the Studio tab and it appears here.</div>'; return; }
-  eps.forEach(ep => {
-    const d = document.createElement('div'); d.className = 'ep' + (ep.id === nowId ? ' now' : '');
-    const when = ep.created ? new Date(ep.created).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
-    const pos = plSavedPos(ep);
-    d.innerHTML = '<div class="t">' + esc(ep.title) + (ep.where !== 'phone' ? '<span class="tagw">folder</span>' : '') + '</div><div class="m">' + fmtDur(ep.secs || 0) + ' \u00B7 ' + fmtMB(ep.size || 0) + ' ' + (FMTN[ep.fmt || 'mp3'] || 'MP3') + ' \u00B7 ' + esc(when) + (ep.voices ? ' \u00B7 ' + esc(ep.voices) : '')
-      + (pos > 5 ? ' \u00B7 resume at ' + fmtDur(pos) : '') + (ep.hasCaps || ep.caps ? ' \u00B7 CC' : '') + '</div><div class="b"></div>';
-    const b = d.querySelector('.b');
-    const mk = (tx, f, cls) => { const x = document.createElement('button'); x.textContent = tx; if (cls) x.className = cls; x.onclick = f; b.appendChild(x); return x; };
-    mk('\u25B6 Play', async ev => { const bt = ev.currentTarget; bt.disabled = true; try { await ensureLocal(ep, 'Fetching'); playEp(ep); } catch (e) { msg('libmsg', 'Could not open: ' + (e.message || e), 'err'); } bt.disabled = false; }, 'primary');
-    mk('Save to Downloads', async ev => {
-      const bt = ev.currentTarget; bt.disabled = true;
-      try {
-        await ensureLocal(ep, 'Fetching'); msg('libmsg', 'Saving...'); await sleep(30);
-        const r = String(A.libExport(ep.id, safeName(ep.show ? ep.show + ' - ' + ep.title : ep.title) + '.' + (ep.fmt || 'mp3')));
-        msg('libmsg', r.startsWith('OK:') ? 'Saved to Downloads: ' + r.slice(3) : 'Could not save: ' + r.replace(/^ERR:?\s*/, ''), r.startsWith('OK:') ? 'ok' : 'err');
-      } catch (e) { msg('libmsg', 'Could not save: ' + (e.message || e), 'err'); }
-      bt.disabled = false;
-    });
-    const del = mk('Delete', async () => {
-      if (!del.classList.contains('arm')) { del.classList.add('arm'); del.textContent = 'Tap again to delete'; setTimeout(() => { del.classList.remove('arm'); del.textContent = 'Delete'; }, 3000); return; }
-      if (nowId === ep.id) plClose();
-      const r = String(A.libDelete(ep.id)); ls('vs_pos_' + ep.id, null);
-      FOLDER_EPS = FOLDER_EPS.filter(e => e.id !== ep.id); if (r.startsWith('ERR')) msg('libmsg', 'Delete problem: ' + r.slice(4), 'err'); renderLib();
-    }, 'danger');
-    box.appendChild(d);
-  });
 }
 /* ---------- pages, tabs, menu ---------- */
 const PAGES = ['studio', 'lib', 'settings', 'prompt'];
@@ -827,6 +829,7 @@ $('shareq').onclick = () => {
   if (n) msg('bmsg', n + ' podcast' + (n > 1 ? 's' : '') + ' added to the queue.'); $('sharecard').hidden = true; SHARED = [];
 };
 window.vsShared = checkShared;
+restoreQueue();
 window.vsLibReady = () => { if (curPage === 'lib') renderLib(); };
 checkShared();
 

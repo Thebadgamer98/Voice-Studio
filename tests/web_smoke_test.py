@@ -73,7 +73,7 @@ def main():
     pg.click("#vhead"); print("voices collapsed:",pg.evaluate("document.getElementById('vbody').hidden"),"| summary:",pg.inner_text("#vsum")); pg.click("#vhead"); print("reopened:",not pg.evaluate("document.getElementById('vbody').hidden"))
     pg.evaluate("window.scrollTo(0,0)")
     # offline audition of saved clip (no network call)
-    pg.locator(".v").nth(5).get_by_text("Play").click(); pg.wait_for_timeout(600)
+    pg.locator(".v").nth(5).get_by_role("button", name="\u25b6 Play").click(); pg.wait_for_timeout(600)
     print("clip playing:",pg.evaluate("S.audio&&S.audio.src.slice(0,22)"),"google calls so far:",len(calls))
     # no key -> build error
     pg.click("#build"); print("no-key msg:",pg.inner_text("#bmsg")[:60])
@@ -122,14 +122,14 @@ def main():
     pg.evaluate("window.__feps=[{id:'epfolder1',title:'Folder Ep',show:'S',secs:120,fmt:'mp3',size:2000000,created:'2030-01-01T00:00:00Z',where:'folder'}]")
     pg.click(".tabs button[data-pg=studio]"); pg.evaluate("document.getElementById('jobclear').click()"); pg.click("#build"); pg.wait_for_selector(".dlmain",timeout=60000); print("folder build msg:",pg.inner_text("#bmsg"))
     pg.click(".tabs button[data-pg=lib]"); pg.wait_for_timeout(1500); print("lib has folder tag:",pg.locator(".tagw").count(),"| titles:",pg.locator(".ep .t").all_inner_texts()[:3])
-    pg.locator(".ep").first.get_by_text("Play").click(); pg.wait_for_timeout(1800); print("prepare called for:",pg.evaluate("window.__prep"))
+    pg.locator(".ep").first.get_by_role("button", name="\u25b6 Play").click(); pg.wait_for_timeout(1800); print("prepare called for:",pg.evaluate("window.__prep"))
     pg.click("#clearSave"); pg.wait_for_timeout(300); print("after clear:",pg.inner_text("#locSave"))
     # serve mp3 for playback test
     mp3=pg.evaluate("(async()=>{const r=await fetch(URL.createObjectURL(S.last.audio));return (await r.arrayBuffer()).byteLength})()")
     print("last mp3 bytes:",mp3)
     ctx.route("**/lib/*.mp3",lambda r:r.fulfill(status=200,content_type="audio/mpeg",body=open("/tmp/last.mp3","rb").read()) if os.path.exists("/tmp/last.mp3") else r.fulfill(status=404))
     b64=pg.evaluate("(async()=>{const u=new Uint8Array(await S.last.audio.arrayBuffer());return bytesToB64(u)})()"); open("/tmp/last.mp3","wb").write(base64.b64decode(b64))
-    pg.locator(".ep").first.get_by_text("Play").click(); pg.wait_for_timeout(1200)
+    pg.locator(".ep").first.get_by_role("button", name="\u25b6 Play").click(); pg.wait_for_timeout(1200)
     pg.evaluate("window.__feps=[]"); pg.click("#pickSave") if False else None
     print("player:",pg.evaluate("[lp.src.slice(-14),lp.readyState,lp.duration,!lp.paused]"))
     pg.screenshot(path="/tmp/lib.png")

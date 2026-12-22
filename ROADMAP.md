@@ -57,7 +57,7 @@ Status: `[ ]` not started, `[~]` in progress, `[x]` done.
 - [ ] Export an episode as a captioned video.
 
 ### Next up: audio
-- [ ] Queue and auto-play of the next episode.
+- [x] Queue and auto-play of the next episode. *Shipped in 1.11.*
 - [ ] Configurable skip lengths.
 - [ ] Loudness normalisation and optional voice boost.
 - [ ] Skip silence.
@@ -75,3 +75,13 @@ Status: `[ ]` not started, `[~]` in progress, `[x]` done.
 
 ## Computer version (1.10)
 - [x] `VoiceStudio.html`: the whole app in one downloadable file, attached to each GitHub release. Open it in Chrome or Edge. Build, queue, captions, transcript, Library (kept in the browser), saved scripts, drag-and-drop scripts, media keys. No HE-AAC, folder picker or in-app install.
+
+## 1.11 - Background builds, Up next, better Library (shipped, needs real-phone proof)
+- [x] **Builds keep going in the background** (foreground "Building podcast" notification) and a "Podcast ready" / "Podcast failed" notification when you are elsewhere. Swiping the app away from Recents still ends a build; it is listed as Interrupted next time, with Try again (never restarted by itself, so no surprise API charges).
+- [x] **Up next and auto-play.** Up next list, then the unplayed episodes below the current one in the Library's order. Runs in the player service, so it works with the screen off. Switch in Settings. Folder episodes are not auto-queued.
+- [x] **Library:** search, sort (newest, oldest, title, longest), group by show, All / Unplayed / Played, mark played, rename title and show (phone episodes).
+
+### Ideas suggested, not yet picked
+- [ ] Move episodes between phone and computer.
+- [ ] Script checker before building.
+- [ ] Pronunciation list (place names).

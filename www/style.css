@@ -122,3 +122,11 @@ button.mini.on{background:var(--accent);color:#0b1020;border-color:var(--accent)
 .jbar{height:5px;background:var(--line);border-radius:3px;overflow:hidden;margin:8px 0}.jbar i{display:block;height:100%;width:0;background:var(--good);transition:width .3s}
 .job .msg{font-size:13px;white-space:pre-wrap}.job .jb{margin-top:8px}.job audio{width:100%;margin-top:8px}
 #sharecard{border-color:var(--accent)}
+
+#libtools{margin:0 0 12px}#libtools .chk{display:flex;gap:8px;align-items:center;margin-top:8px}
+#libtools input[type=search]{width:100%;box-sizing:border-box;background:var(--panel2);color:inherit;border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit}
+.showhd{margin:16px 0 6px;color:var(--muted)}
+.tagw.done{color:var(--good)}.ep.played .t{color:var(--muted)}.ep .b{flex-wrap:wrap}
+.uprow{display:flex;gap:8px;align-items:center;padding:4px 0}.uprow span{flex:1;overflow-wrap:anywhere}
+.upline{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:13px;margin:6px 0}.upline[hidden]{display:none}.upline span{flex:1;overflow-wrap:anywhere}
+.rename{margin-top:10px}.rename input{width:100%;box-sizing:border-box;margin-bottom:8px}

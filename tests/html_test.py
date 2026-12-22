@@ -38,7 +38,7 @@ def main():
         pg.click(".tabs button[data-pg=lib]"); pg.wait_for_selector(".ep", timeout=10000)
         check("episode still in the library after reload", "Desk Test" in pg.inner_text(".ep") and "CC" in pg.inner_text(".ep"))
         check("folder card hidden", not pg.locator("#pickSave").is_visible())
-        pg.locator(".ep").get_by_text("Play").click(); pg.wait_for_timeout(1200)
+        pg.locator(".ep").get_by_role("button", name="\u25b6 Play").click(); pg.wait_for_timeout(1200)
         check("plays from the stored copy", pg.evaluate("lp.src.startsWith('blob:') && lp.currentTime>0"), pg.evaluate("[lp.currentTime, lp.duration]"))
         check("captions shown", pg.is_visible("#capbox") and pg.inner_text("#captext") != "")
         check("system media card set", pg.evaluate("navigator.mediaSession.metadata && navigator.mediaSession.metadata.title") == "Desk Test")

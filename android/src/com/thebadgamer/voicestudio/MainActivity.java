@@ -144,6 +144,15 @@ public class MainActivity extends Activity {
         });
     }
 
+    private volatile boolean visible = false;
+    @Override protected void onStart() { super.onStart(); visible = true; }
+    @Override protected void onStop() { visible = false; super.onStop(); }
+    @Override protected void onDestroy() {          // the page goes with the activity, so builds cannot continue
+        if (BuildService.running) stopService(new Intent(this, BuildService.class));
+        BuildService.running = false;
+        super.onDestroy();
+    }
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -201,6 +210,9 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+        if (Build.VERSION.SDK_INT >= 26) {   // do not let Android demote the page's process while it is off screen
+            try { WebView.class.getMethod("setRendererPriorityPolicy", int.class, boolean.class).invoke(web, 2, false); } catch (Throwable e) { }
+        }
         if (b == null) web.loadUrl("https://" + HOST + "/index.html");
         else web.restoreState(b);
         if (b == null) handleShare(getIntent());
@@ -812,6 +824,49 @@ public class MainActivity extends Activity {
                 if (tree != null) copyToFolder(id, fmt, metaJson, tree);
                 return "OK";
             } catch (Exception e) { return err(e); }
+        }
+
+        @JavascriptInterface
+        public synchronized String libRename(String id, String title, String show) {
+            try {
+                if (!ID.matcher(id).matches()) return "ERR:bad id";
+                File f = new File(podcasts, id + ".json");
+                if (!f.isFile()) return "ERR:episode info not found";
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                FileInputStream in = new FileInputStream(f);
+                try { pipe(in, bo); } finally { in.close(); }
+                JSONObject o = new JSONObject(bo.toString("UTF-8"));
+                if (!o.has("origTitle")) o.put("origTitle", o.optString("title"));
+                o.put("title", title); o.put("show", show);
+                FileOutputStream m = new FileOutputStream(f);
+                try { m.write(o.toString().getBytes("UTF-8")); } finally { m.close(); }
+                return "OK";
+            } catch (Exception e) { return err(e); }
+        }
+
+        /** Episodes to play after the current one; PlayerService reads this when one finishes. */
+        @JavascriptInterface
+        public void pQueue(String json) { prefs.edit().putString("queue", json == null ? "[]" : json).apply(); }
+
+        /** Ids that finished playing in the service since the last call, comma separated. */
+        @JavascriptInterface
+        public String pDone() {
+            synchronized (PlayerService.class) {
+                String d = prefs.getString("done_ids", "");
+                if (d.length() > 0) prefs.edit().remove("done_ids").apply();
+                return d;
+            }
+        }
+
+        @JavascriptInterface
+        public void buildState(int count, int percent, String text) {
+            if (count > 0) askNotificationPermission();
+            BuildService.update(MainActivity.this, count, percent, text);
+        }
+
+        @JavascriptInterface
+        public void notifyReady(String title, String text) {
+            if (!visible) BuildService.notifyReady(MainActivity.this, title, text);
         }
 
         @JavascriptInterface

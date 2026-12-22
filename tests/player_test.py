@@ -80,7 +80,7 @@ def main():
     # ---- open library, play
     pg.click(".tabs button[data-pg=lib]"); pg.wait_for_selector(".ep")
     check("library row shows CC", "CC" in pg.inner_text(".ep .m"))
-    pg.locator(".ep").first.get_by_text("Play").click(); pg.wait_for_timeout(700)
+    pg.locator(".ep").first.get_by_role("button", name="\u25b6 Play").click(); pg.wait_for_timeout(700)
     ld = [x for x in pg.evaluate("window.__calls") if x[0] == "pLoad"][0]
     chap = json.loads(ld[8])
     check("pLoad sent (id, mp3, title, show, start 0, rate 1, auto)", ld[2] == "mp3" and ld[3] == "Caption Test" and ld[4] == "Test Show" and ld[5] == 0 and ld[6] == 1 and ld[7] is True, ld[1:8])
@@ -161,7 +161,7 @@ def main():
     pg.evaluate("""(()=>{const id='epold1';window.__lib[id]={chunks:['AA=='],meta:{id,title:'Caption Test',show:'Test Show',secs:%d,fmt:'mp3',size:1000,created:'2020-01-01T00:00:00Z',voices:'x'}};})()""" % ep_secs)
     pg.click(".tabs button[data-pg=lib]"); pg.wait_for_selector(".ep"); pg.wait_for_timeout(300)
     old = pg.locator(".ep", has_text="2020") if False else pg.locator(".ep").last
-    old.get_by_text("Play").click(); pg.wait_for_timeout(700)
+    old.get_by_role("button", name="\u25b6 Play").click(); pg.wait_for_timeout(700)
     check("no-caption episode offers to make them", pg.is_visible("#capnone") and pg.is_hidden("#capbox") and pg.is_disabled("#ptrans"))
     pg.click("#mkcaps"); pg.wait_for_timeout(400)
     check("approximate captions made and saved", pg.is_visible("#capbox") and any(x[0] == "capSave" and x[1] == "epold1" for x in pg.evaluate("window.__calls")))

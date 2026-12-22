@@ -15,7 +15,7 @@ fi
 cp -r www build/assets/www
 # aapt (android-23) cannot compile android:foregroundServiceType; use a stand-in and patch the binary (tools/patch_fgs_type.py)
 if ! grep -q 'android:foregroundServiceType="mediaPlayback"' android/AndroidManifest.xml; then echo "manifest lost its foregroundServiceType" >&2; exit 1; fi
-sed 's/android:foregroundServiceType="mediaPlayback"/android:priority="2"/' android/AndroidManifest.xml > build/AndroidManifest.xml
+sed 's/android:foregroundServiceType="mediaPlayback"/android:priority="2"/; s/android:foregroundServiceType="dataSync"/android:priority="1"/' android/AndroidManifest.xml > build/AndroidManifest.xml
 javac --release 8 -nowarn -cp "$JAR" -d build/classes android/src/com/thebadgamer/voicestudio/*.java
 java -cp /usr/share/java/com.android.dx.jar com.android.dx.command.Main --dex --output=build/classes.dex build/classes
 aapt package -f -M build/AndroidManifest.xml -S android/res -A build/assets -I "$JAR" -F build/unsigned.apk

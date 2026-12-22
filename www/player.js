@@ -76,12 +76,13 @@ function getCaps(ep) {
 /** Captions for an episode built before 1.9: spread the saved script's text over the known length. */
 function approxCaps(ep) {
   let sc = null;
-  if (S.script && S.script.title === ep.title) sc = S.script;
+  const want = ep.origTitle || ep.title;
+  if (S.script && S.script.title === want) sc = S.script;
   if (!sc && A && A.scriptList) {
     try {
       for (const f of JSON.parse(A.scriptList())) {
         const r = String(A.scriptRead(f.file)); if (!r.startsWith('OK:')) continue;
-        try { const x = parseScript(r.slice(3), f.file); if (x.title === ep.title) { sc = x; break; } } catch (e) { }
+        try { const x = parseScript(r.slice(3), f.file); if (x.title === want) { sc = x; break; } } catch (e) { }
       }
     } catch (e) { }
   }
@@ -108,13 +109,13 @@ function playEp(ep) {
   paintStatic();
   const r = T.load(ep, resumePos(ep));
   if (r.startsWith('ERR')) msg('libmsg', r.slice(4), 'err');
-  renderLib(); window.scrollTo(0, 0);
+  libLoaded(ep); renderLib(); window.scrollTo(0, 0);
 }
 
 function plClose() {
   if (!curEp) return;
   T.stop(); closeTranscript();
-  curEp = null; nowId = null; caps = null; $('player').hidden = true; renderLib();
+  curEp = null; nowId = null; caps = null; $('player').hidden = true; if (A && A.pQueue) A.pQueue('[]'); renderLib();
 }
 $('pclose').onclick = plClose;
 
@@ -122,7 +123,7 @@ function adopt(s) {
   let e = null; try { e = allEps().find(x => x.id === s.id); } catch (x) { }
   if (!e) return;
   curEp = e; nowId = e.id; caps = getCaps(e); lastCue = lastSec = -2; tBuilt = '';
-  $('player').hidden = false; paintStatic();
+  $('player').hidden = false; paintStatic(); libLoaded(e);
   if (!$('pg-lib').hidden) renderLib();
 }
 
@@ -191,12 +192,17 @@ function tick() {
     if (fbSleepAt && Date.now() >= fbSleepAt || fbSleepEnd && s.pos >= fbSleepEnd) { lp.pause(); fbSleepAt = fbSleepEnd = 0; }
     if (s.playing && Date.now() - lastFbSave > 3000) { lastFbSave = Date.now(); ls('vs_pos_' + curEp.id, s.pos); }
   }
+  if (s.ended && curEp && !playedIds.has(curEp.id)) { setPlayed(curEp.id, true); if (!$('pg-lib').hidden) renderLib(); }
   paint();
 }
 setInterval(tick, 300);
 if (!NATIVE) {
   lp.addEventListener('pause', () => { if (curEp && lp.currentTime) ls('vs_pos_' + curEp.id, lp.currentTime); });
-  lp.addEventListener('ended', () => { if (curEp) ls('vs_pos_' + curEp.id, null); });
+  lp.addEventListener('ended', () => {
+    if (!curEp) return;
+    ls('vs_pos_' + curEp.id, null);
+    if (fbSleepEnd) { fbSleepEnd = 0; setPlayed(curEp.id, true); renderLib(); } else libEnded(curEp);
+  });
 }
 
 /* ---------- controls ---------- */

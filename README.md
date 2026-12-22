@@ -13,8 +13,9 @@ Download `VoiceStudio.html` from the latest GitHub release and open it in Chrome
 | Tab | What you do |
 |---|---|
 | **Studio** | Paste your Google API key once, upload or paste a script, audition voices, tap **Build the full podcast**. |
-| **Library** | Play finished episodes (speed control, resume where you left off), save them to Downloads, delete them. |
+| **Library** | Search, sort and group episodes; played / unplayed; rename; Up next and auto-play; lock-screen and headset control; captions; save to Downloads; delete. |
 
+- Several podcasts can build at once, keep going in the background and notify you when ready. Scripts can be shared to the app from other apps.
 - All 30 en-GB Chirp 3 HD voice samples are bundled, so auditioning is free and works offline.
 - Builds MP3 (96 kbps mono, default) or WAV on-device; the other format can be saved on demand.
 - Voices card folds away once you've picked; the green **Build** button stays pinned above the tabs.
@@ -67,10 +68,10 @@ sudo apt-get install -y aapt apksigner libandroid-23-java dalvik-exchange zipali
 ```
 www/       the app UI (HTML/JS/CSS, bundled voice clips, lamejs MP3 encoder)
 android/   thin WebView shell (Java), manifest, icon
-tests/     headless-browser smoke test of the web layer
+tests/     headless-browser tests (phone bridge mocked)
 ROADMAP.md planned work, tracked here
 ```
 
 ## Status
 
-Version 1.9 (lock-screen player, headset controls, captions). The web layer is tested in a headless browser; the Android shell has been built and signature-verified but is still being proven on real devices. See [ROADMAP.md](ROADMAP.md).
+Version 1.11 (background builds, Up next, searchable Library). The web layer is tested in a headless browser; the Android shell has been built and signature-verified but is still being proven on real devices. See [ROADMAP.md](ROADMAP.md).

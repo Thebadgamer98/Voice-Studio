@@ -355,9 +355,37 @@ public class PlayerService extends Service {
         if (focused) { try { am.abandonAudioFocus(focusListener); } catch (Exception e) { } focused = false; }
         sPos = sDur;
         prefs.edit().remove("pos_" + id).apply();
+        synchronized (PlayerService.class) {
+            String d = prefs.getString("done_ids", "");
+            prefs.edit().putString("done_ids", d.length() == 0 ? id : d + "," + id).apply();
+        }
+        if (sleepMode == 2) { sleepMode = 0; sSleep = -1; }      // "end of section" at the last section: stop here
+        else if (playNextQueued()) return;
         pausedAt = SystemClock.elapsedRealtime();
         publish(); notifyNow();
         h.removeCallbacks(idleStop); h.postDelayed(idleStop, IDLE_MS);
+    }
+
+    /** Start the next episode from the queue the page stored. Works with the screen off and the app closed. */
+    private boolean playNextQueued() {
+        try {
+            JSONArray q = new JSONArray(prefs.getString("queue", "[]"));
+            for (int i = 0; i < q.length(); i++) {
+                JSONObject o = q.getJSONObject(i);
+                String nid = o.getString("id");
+                File f = nid.equals(id) ? null : audioFile(nid);
+                if (f == null) continue;
+                JSONArray rest = new JSONArray();
+                for (int k = i + 1; k < q.length(); k++) rest.put(q.getJSONObject(k));
+                prefs.edit().putString("queue", rest.toString()).apply();
+                int mode = sleepMode; long left = sleepLeftMs;
+                startLoad(nid, o.optString("ext", "mp3"), o.optString("title", ""), o.optString("show", ""),
+                        prefs.getInt("pos_" + nid, 0), true, o.optString("ch", "[]"), f);
+                if (mode == 1) { sleepMode = 1; sleepLeftMs = left; sSleep = left; }     // the timer carries over
+                return true;
+            }
+        } catch (Exception e) { sErr = "Could not start the next episode: " + e; }
+        return false;
     }
 
     private void seekRaw(int ms) {

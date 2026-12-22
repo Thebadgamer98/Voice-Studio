@@ -82,6 +82,12 @@ window.VS_DESKTOP = true;
     scriptRead(file) { const v = scripts()[file]; return v ? 'OK:' + v.t : 'ERR:That script is gone.'; },
     scriptDelete(file) { const o = scripts(); delete o[file]; return keepScripts(o); },
 
+    libRename(id, title, show) { const e = eps.get(id); if (!e) return 'ERR:Episode not found.'; e.meta.origTitle = e.meta.origTitle || e.meta.title; e.meta.title = title; e.meta.show = show; persist(id); return 'OK'; },
+    notifyReady(title, text) {
+      try { if (document.hidden && window.Notification && Notification.permission === 'granted') new Notification(title, { body: text }); } catch (e) { }
+    },
+    buildState(count) { try { if (count > 0 && window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch (e) { } },
+
     takeShared() { const x = JSON.stringify(dropped); dropped = []; return x; }
   };
 

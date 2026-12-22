@@ -21,9 +21,9 @@ head = ('<script type="text/plain" id="src-lame">' + safe(read("www", "lame.min.
         '<script>window.VS_VERSION={name:"' + name + '",code:' + code + '};window.VS_INLINE={lame:()=>document.getElementById("src-lame").textContent,'
         'worker:()=>document.getElementById("src-worker").textContent};</script>\n')
 
-tags = '\n'.join('<script src="%s"></script>' % n for n in ("clips.js", "default_script.js", "captions.js", "app.js", "player.js"))
+tags = '\n'.join('<script src="%s"></script>' % n for n in ("clips.js", "default_script.js", "captions.js", "app.js", "player.js", "library.js"))
 assert tags in html, "script tags in index.html changed; update tools/make_html.py"
-scripts = [("www", "clips.js"), ("www", "default_script.js"), ("www", "captions.js"), ("tools", "desktop.js"), ("www", "app.js"), ("www", "player.js")]
+scripts = [("www", "clips.js"), ("www", "default_script.js"), ("www", "captions.js"), ("tools", "desktop.js"), ("www", "app.js"), ("www", "player.js"), ("www", "library.js")]
 html = html.replace(tags, head + '\n'.join('<script>\n' + safe(read(*s)) + '\n</script>' for s in scripts))
 
 out = os.path.join(ROOT, "dist", "VoiceStudio.html")

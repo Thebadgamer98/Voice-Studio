@@ -120,6 +120,7 @@
       <div class="msg" id="capmsg">There are no captions for this episode.</div>
       <button id="mkcaps">Make captions from the saved script</button>
     </div>
+    <div id="upline" class="upline" hidden><span id="upname"></span><button id="upskip" class="mini">Play now</button></div>
     <div class="seekrow"><span id="tcur">0:00</span><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position"><span id="tdur">0:00</span></div>
     <div class="transport">
       <button id="pprevsec" aria-label="Previous section">|&#9664;</button>
@@ -142,6 +143,15 @@
       <span id="sleeplbl" class="lbl"></span>
     </div>
     <audio id="lp" preload="metadata" hidden></audio>
+  </div>
+  <div class="card" id="upcard" hidden><div class="phead"><h2>Up next</h2><button id="upclear" class="mini">Clear</button></div><div id="uplist"></div></div>
+  <div id="libtools" hidden>
+    <input id="libq" type="search" placeholder="Search title or show" aria-label="Search the library">
+    <div class="row" style="margin-top:8px">
+      <div class="fit"><div class="seg" id="libfilter"><button data-f="all">All</button><button data-f="unplayed">Unplayed</button><button data-f="played">Played</button></div></div>
+      <div class="fit"><select id="libsort" aria-label="Sort"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="title">Title A-Z</option><option value="long">Longest first</option></select></div>
+    </div>
+    <label class="chk"><input type="checkbox" id="libgroup"> Group by show</label>
   </div>
   <div id="eps"></div>
   <div class="msg" id="libmsg"></div>
@@ -166,6 +176,7 @@
       <select id="rewind"><option value="0">Do not back up</option><option value="3">3 seconds</option><option value="5">5 seconds</option><option value="10">10 seconds</option><option value="15">15 seconds</option></select>
       <p class="sub" style="margin:8px 0 12px">A single tap on your headphones always plays or pauses. Headsets that send a Next or Previous button for double and triple taps follow the same two choices.</p>
     </div>
+    <label style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><input type="checkbox" id="auto_next"> Play the next unplayed episode automatically (Up next always plays)</label>
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="cc_default"> Show captions in the player</label>
     <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="cc_awake"> Keep the screen on while the transcript is open</label>
     <label style="margin-top:10px">Caption text size</label>
@@ -240,4 +251,5 @@
 <script src="captions.js"></script>
 <script src="app.js"></script>
 <script src="player.js"></script>
+<script src="library.js"></script>
 </body></html>
