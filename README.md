@@ -4,6 +4,10 @@ An Android app that turns a script into a two-host podcast using Google Cloud **
 
 **Defaults:** Emma = **Leda**, George = **Enceladus**, speed 1.00 (change any time; your last choice is remembered).
 
+## On a computer
+
+Download `VoiceStudio.html` from the latest GitHub release and open it in Chrome or Edge. Paste your API key once. Episodes are kept in that browser; use Save for a permanent copy. It is made by `tools/make_html.py` from the same web code as the app (`build_apk.sh` runs it).
+
 ## What it does
 
 | Tab | What you do |

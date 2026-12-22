@@ -299,7 +299,7 @@ async function pushToNative(begin, append, end, blob) {
   return end(tok);
 }
 async function exportBlob(blob, name, mime, statusId) {
-  if (!A) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); return; }
+  if (!A || !A.exportBegin) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); if (statusId) msg(statusId, 'Downloaded ' + name, 'ok'); return; }
   msg(statusId, 'Saving ' + name + '...');
   try {
     const r = await pushToNative(() => A.exportBegin(name, mime), (t, c) => A.exportAppend(t, c), t => A.exportEnd(t), blob);
@@ -309,7 +309,7 @@ async function exportBlob(blob, name, mime, statusId) {
 }
 
 /* ---------- output format ---------- */
-S.fmt = ['wav', 'm4a'].includes(ls('vs_fmt')) ? ls('vs_fmt') : 'mp3';
+S.fmt = (window.VS_DESKTOP ? ['wav'] : ['wav', 'm4a']).includes(ls('vs_fmt')) ? ls('vs_fmt') : 'mp3';
 S.kbps = [24, 32, 48].includes(+ls('vs_kbps')) ? +ls('vs_kbps') : 32;
 const FMTN = { mp3: 'MP3', wav: 'WAV', m4a: 'HE-AAC' };
 function setFmt(f) { S.fmt = f; ls('vs_fmt', f); document.querySelectorAll('button[data-fmt]').forEach(b => b.classList.toggle('on', b.dataset.fmt === f)); }
@@ -335,6 +335,7 @@ $('prev').onclick = async () => {
 
 // Build the worker from a Blob (lame + worker code inlined) so it does not depend on the host serving worker scripts.
 async function makeWorker() {
+  if (window.VS_INLINE) return new Worker(URL.createObjectURL(new Blob([window.VS_INLINE.lame(), '\n', window.VS_INLINE.worker().replace("importScripts('lame.min.js');", '')], { type: 'application/javascript' })));
   try {
     const [lame, wk] = await Promise.all([fetch('lame.min.js').then(r => r.text()), fetch('mp3worker.js').then(r => r.text())]);
     return new Worker(URL.createObjectURL(new Blob([wk.replace("importScripts('lame.min.js');", lame)], { type: 'application/javascript' })));
@@ -475,6 +476,7 @@ async function runJob(job) {
         const meta = { id, fname: safeName((job.sc.show ? job.sc.show + ' - ' : '') + job.sc.title), title: job.sc.title, show: job.sc.show || '', secs: Math.round(secs), lines: L.length, caps, fmt: job.fmt, kbps: job.kbps, voices: voices.E + ' & ' + voices.G, rate: job.rt, created: new Date().toISOString() };
         const r = await pushToNative(() => { const x = A.libBegin(id); return String(x).startsWith('ERR') ? x : id; }, (tk, c) => A.libAppend(tk, c), tk => A.libEnd(tk, JSON.stringify(meta)), audio);
         if (String(r).startsWith('ERR')) throw new Error(String(r).slice(4));
+        if (A.libFlush) await A.libFlush(id);
         R.id = id; sv = ' Saved to your Library.';
         if (job.fmt === 'm4a') {
           jobProg(job, .96, 'HE-AAC', 'Encoding HE-AAC on the phone...');
@@ -751,7 +753,7 @@ async function latestRelease() {
   const r = await fetch('https://api.github.com/repos/' + REPO + '/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error('GitHub answered HTTP ' + r.status);
-  const j = await r.json(), asset = (j.assets || []).find(a => /\.apk$/i.test(a.name));
+  const j = await r.json(), asset = (j.assets || []).find(a => (window.VS_DESKTOP ? /\.html$/i : /\.apk$/i).test(a.name));
   return { tag: j.tag_name || '', notes: j.body || '', url: asset && asset.browser_download_url, size: asset && asset.size };
 }
 async function checkUpdate(manual) {
@@ -766,11 +768,12 @@ async function checkUpdate(manual) {
 }
 function showUpdate(rel) {
   const b = $('updbanner'); b.hidden = false;
-  b.innerHTML = '<b>Update available: ' + esc(rel.tag) + '</b>' + (rel.size ? ' (' + fmtMB(rel.size) + ')' : '') + '<div class="row" style="margin-top:8px"><div class="fit"><button class="primary" id="doupd">Download &amp; install</button></div></div><div class="msg" id="upst"></div>';
+  b.innerHTML = '<b>Update available: ' + esc(rel.tag) + '</b>' + (rel.size ? ' (' + fmtMB(rel.size) + ')' : '') + '<div class="row" style="margin-top:8px"><div class="fit"><button class="primary" id="doupd">' + (window.VS_DESKTOP ? 'Download new version' : 'Download &amp; install') + '</button></div></div><div class="msg" id="upst"></div>';
   msg('updmsg', 'Update available: ' + rel.tag, 'ok');
   $('doupd').onclick = () => runUpdate(rel);
 }
 async function runUpdate(rel) {
+  if (window.VS_DESKTOP) { window.open(rel.url, '_blank'); msg('upst', 'Downloading the new VoiceStudio.html. Put it where the old one was (same folder and name) and reopen it.', 'ok'); return; }
   if (!A || !A.updateDownload) { msg('upst', 'In-app install only works inside the Android app. Download the APK from the GitHub release page.', 'err'); return; }
   $('doupd').disabled = true; msg('upst', 'Starting download...');
   const r = String(A.updateDownload(rel.url)); if (r.startsWith('ERR')) { msg('upst', r.slice(4), 'err'); $('doupd').disabled = false; return; }
@@ -824,6 +827,7 @@ $('shareq').onclick = () => {
   if (n) msg('bmsg', n + ' podcast' + (n > 1 ? 's' : '') + ' added to the queue.'); $('sharecard').hidden = true; SHARED = [];
 };
 window.vsShared = checkShared;
+window.vsLibReady = () => { if (curPage === 'lib') renderLib(); };
 checkShared();
 
 /* ---------- settings: builds at once ---------- */

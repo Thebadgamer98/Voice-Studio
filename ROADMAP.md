@@ -72,3 +72,6 @@ Status: `[ ]` not started, `[~]` in progress, `[x]` done.
 - [x] **Share to Voice Studio.** Share a `.json` / `.txt` script (or plain text, even inside a ```json fence) from any app, or use "Open with", and Voice Studio opens with it loaded and saved to your script library. Share several files at once and choose "Build all" to queue them.
 - [x] **Build queue.** Tap Build again while a podcast is building and it joins the queue; each one keeps its own script, voices, speed and format. Settings > Building sets how many run at once (1-3, default 2). Each has its own progress, Cancel / Remove / Try again. Requests to Google are shared (4 at a time) so extra builds do not hammer the key.
 - Notes: the queue lives in the open app (closing the app stops builds; lines already rendered are kept, so Try again is quick). Saving to the Library and any HE-AAC / folder copy take turns.
+
+## Computer version (1.10)
+- [x] `VoiceStudio.html`: the whole app in one downloadable file, attached to each GitHub release. Open it in Chrome or Edge. Build, queue, captions, transcript, Library (kept in the browser), saved scripts, drag-and-drop scripts, media keys. No HE-AAC, folder picker or in-app install.

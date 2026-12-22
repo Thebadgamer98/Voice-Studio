@@ -67,7 +67,7 @@ def main():
     pg.goto("http://127.0.0.1:8766/index.html"); pg.wait_for_selector(".v")
     pg.fill("#key", "TESTKEY")
     open("/tmp/cap.json", "w").write(json.dumps(SCRIPT)); pg.set_input_files("#file", "/tmp/cap.json"); pg.wait_for_timeout(300)
-    pg.click("#build"); pg.wait_for_selector("#dlmain", timeout=60000)
+    pg.click("#build"); pg.wait_for_selector(".dlmain", timeout=60000)
 
     # ---- captions were saved with the episode, with exact timings
     meta = pg.evaluate("Object.values(window.__lib)[0].meta")

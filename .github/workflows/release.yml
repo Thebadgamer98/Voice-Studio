@@ -1,11 +1,11 @@
 name: Publish release
-# Pushing a new dist/Voice_Studio.apk to main publishes it as a GitHub Release.
+# Pushing a new dist/Voice_Studio.apk (or dist/VoiceStudio.html) to main publishes both on a GitHub Release.
 # Tag comes from versionName in android/AndroidManifest.xml (1.3 -> v1.3).
 # The in-app updater reads the latest release.
 on:
   push:
     branches: [main]
-    paths: ['dist/Voice_Studio.apk']
+    paths: ['dist/Voice_Studio.apk', 'dist/VoiceStudio.html']
   workflow_dispatch:
 permissions:
   contents: write
@@ -21,7 +21,7 @@ jobs:
           V=$(grep -o 'versionName="[^"]*"' android/AndroidManifest.xml | cut -d'"' -f2)
           TAG="v$V"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/Voice_Studio.apk --clobber
+            gh release upload "$TAG" dist/Voice_Studio.apk dist/VoiceStudio.html --clobber
           else
-            gh release create "$TAG" dist/Voice_Studio.apk --title "Voice Studio $V" --notes "Voice Studio $V. Install the APK, or update from inside the app (menu > Check for updates)." --latest
+            gh release create "$TAG" dist/Voice_Studio.apk dist/VoiceStudio.html --title "Voice Studio $V" --notes "Voice Studio $V. Phone: install the APK, or update from inside the app (menu > Check for updates). Computer: download VoiceStudio.html and open it in Chrome or Edge." --latest
           fi

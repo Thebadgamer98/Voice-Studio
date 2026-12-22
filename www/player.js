@@ -29,7 +29,8 @@ const T = NATIVE ? {
   }
 } : {
   load(ep, pos) {
-    lp.src = '/lib/' + ep.id + '.' + (ep.fmt || 'mp3');
+    lp.src = (A && A.audioUrl) ? A.audioUrl(ep.id) : '/lib/' + ep.id + '.' + (ep.fmt || 'mp3');
+    mediaCard(ep);
     lp.addEventListener('loadedmetadata', function f() { lp.removeEventListener('loadedmetadata', f); if (pos > 0) lp.currentTime = pos; lp.defaultPlaybackRate = speed(); lp.playbackRate = speed(); }, { once: true });
     const p = lp.play(); if (p && p.catch) p.catch(e => msg('libmsg', 'Could not play: ' + e.message, 'err'));
     return 'OK';
@@ -342,3 +343,16 @@ $('tsm').onclick = () => stepZoom(-1); $('tbig').onclick = () => stepZoom(1);
   $('cc_default').checked = capOn(); $('cc_default').onchange = () => { ls('vs_cc', $('cc_default').checked ? '1' : '0'); paintStatic(); };
   $('cc_awake').checked = awakeWanted(); $('cc_awake').onchange = () => ls('vs_cc_awake', $('cc_awake').checked ? '1' : '0');
 })();
+
+/* ---------- browser only: media keys, headset buttons and the system's now-playing card ---------- */
+function mediaCard(ep) {
+  const ms = navigator.mediaSession; if (!ms || !window.MediaMetadata) return;
+  try {
+    ms.metadata = new MediaMetadata({ title: ep.title || 'Podcast', artist: ep.show || 'Voice Studio' });
+    const on = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) { } };
+    on('play', () => T.play()); on('pause', () => T.pause());
+    on('seekbackward', () => T.skip(-15)); on('seekforward', () => T.skip(30));
+    on('seekto', d => T.seek(d.seekTime));
+    on('previoustrack', () => T.skip(-15)); on('nexttrack', () => T.chapter(1));
+  } catch (e) { }
+}

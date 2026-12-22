@@ -29,3 +29,6 @@ fi
 apksigner sign --ks "$KS" --ks-pass "pass:$KPASS" --key-pass "pass:$KPASS" --out "$OUT/Voice_Studio.apk" build/aligned.apk
 apksigner verify --verbose "$OUT/Voice_Studio.apk" | head -6
 ls -la "$OUT/Voice_Studio.apk"
+
+# the computer version: one self-contained page made from the same web code
+python3 tools/make_html.py
